@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Dashboard - Secure Vault</title>
+  <script>
+    function openFullscreen(url) {
+      const win = window.open(url, "_blank");
+      if (win) win.focus();
+    }
+
+    function toggleSelectAll() {
+      const selectAllCheckbox = document.getElementById('selectAll');
+      const fileCheckboxes = document.querySelectorAll('.file-checkbox');
+      fileCheckboxes.forEach(checkbox => {
+        checkbox.checked = selectAllCheckbox.checked;
+      });
+      updateDeleteButton();
+    }
+
+    function updateDeleteButton() {
+      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
+      const deleteButton = document.getElementById('deleteSelected');
+      const moveButton = document.getElementById('moveSelected');
+      const selectAllCheckbox = document.getElementById('selectAll');
+      
+      if (fileCheckboxes.length > 0) {
+        deleteButton.disabled = false;
+        deleteButton.textContent = `Delete Selected (${fileCheckboxes.length})`;
+        if (moveButton) moveButton.disabled = false;
+      } else {
+        deleteButton.disabled = true;
+        deleteButton.textContent = 'Delete Selected';
+        if (moveButton) moveButton.disabled = true;
+      }
+
+      const allCheckboxes = document.querySelectorAll('.file-checkbox');
+      if (allCheckboxes.length > 0) {
+        selectAllCheckbox.checked = fileCheckboxes.length === allCheckboxes.length;
+      }
+    }
+
+    function deleteSelected() {
+      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
+      if (fileCheckboxes.length === 0) {
+        alert('No files selected');
+        return;
+      }
+      if (!confirm(`Are you sure you want to delete ${fileCheckboxes.length} file(s)?`)) {
+        return;
+      }
+      document.getElementById('multiDeleteForm').submit();
+    }
+
+    function moveSelected() {
+      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
+      if (fileCheckboxes.length === 0) {
+        alert('No files selected');
+        return;
+      }
+      document.getElementById('moveModal').style.display = 'flex';
+    }
+
+    function closeMoveModal() {
+      document.getElementById('moveModal').style.display = 'none';
+    }
+
+    function confirmMove() {
+      const targetFolder = document.getElementById('targetFolder').value;
+      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
+      
+      if (fileCheckboxes.length === 0) {
+        alert('No files selected');
+        return;
+      }
+      
+      // Create a single form with all files
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = '/move_files_batch';
+      
+      const currentFolderInput = document.createElement('input');
+      currentFolderInput.type = 'hidden';
+      currentFolderInput.name = 'current_folder';
+      currentFolderInput.value = '{{ current_folder }}';
+      form.appendChild(currentFolderInput);
+      
+      const targetFolderInput = document.createElement('input');
+      targetFolderInput.type = 'hidden';
+      targetFolderInput.name = 'target_folder';
+      targetFolderInput.value = targetFolder;
+      form.appendChild(targetFolderInput);
+      
+      // Add all selected files to the form
+      fileCheckboxes.forEach(checkbox => {
+        const fileInput = document.createElement('input');
+        fileInput.type = 'hidden';
+        fileInput.name = 'files[]';
+        fileInput.value = checkbox.value;
+        form.appendChild(fileInput);
+      });
+      
+      document.body.appendChild(form);
+      form.submit();
+    }
+
+    function sortFiles() {
+      const sortBy = document.getElementById('sortSelect').value;
+      const currentFolder = '{{ current_folder }}';
+      const url = new URL(window.location.href);
+      url.searchParams.set('sort', sortBy);
+      if (currentFolder) {
+        url.searchParams.set('folder', currentFolder);
+      }
+      window.location.href = url.toString();
+    }
+
+    function filterFiles() {
+      const input = document.getElementById('searchBox');
+      const filter = input.value.toLowerCase();
+      const cards = document.querySelectorAll('.file-card');
+      
+      cards.forEach(card => {
+        const fileName = card.querySelector('.file-name').textContent.toLowerCase();
+        if (fileName.includes(filter)) {
+          card.style.display = '';
+        } else {
+          card.style.display = 'none';
+        }
+      });
+    }
+
+    function retryPreview(img) {
+      const attempts = Number(img.dataset.attempts || 0);
+      const maxAttempts = 45;
+      const pending = img.nextElementSibling;
+
+      if (attempts >= maxAttempts) {
+        if (pending && pending.classList.contains('preview-pending')) {
+          pending.style.display = 'flex';
+        }
+        img.style.display = 'none';
+        return;
+      }
+
+      img.dataset.attempts = attempts + 1;
+      if (pending && pending.classList.contains('preview-pending')) {
+        pending.style.display = 'flex';
+      }
+
+      setTimeout(() => {
+        img.style.display = '';
+        img.src = `${img.dataset.src}?retry=${Date.now()}`;
+      }, 2000);
+    }
+
+    function previewLoaded(img) {
+      const pending = img.nextElementSibling;
+      if (pending && pending.classList.contains('preview-pending')) {
+        pending.style.display = 'none';
+      }
+    }
+
+    function canvasToBlob(canvas, quality = 0.78) {
+      return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+    }
+
+    function fitSize(width, height, maxWidth, maxHeight) {
+      const scale = Math.min(maxWidth / width, maxHeight / height, 1);
+      return {
+        width: Math.max(1, Math.round(width * scale)),
+        height: Math.max(1, Math.round(height * scale))
+      };
+    }
+
+    async function createImagePreview(file) {
+      if (!file.type.startsWith('image/')) return null;
+
+      const image = new Image();
+      const objectUrl = URL.createObjectURL(file);
+
+      try {
+        await new Promise((resolve, reject) => {
+          image.onload = resolve;
+          image.onerror = reject;
+          image.src = objectUrl;
+        });
+
+        const size = fitSize(image.naturalWidth, image.naturalHeight, 420, 420);
+        const canvas = document.createElement('canvas');
+        canvas.width = size.width;
+        canvas.height = size.height;
+
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, size.width, size.height);
+
+        const blob = await canvasToBlob(canvas, 0.78);
+        return blob ? { kind: 'image', blob } : null;
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+
+    function waitForVideoEvent(video, eventName) {
+      return new Promise((resolve, reject) => {
+        const cleanup = () => {
+          video.removeEventListener(eventName, onEvent);
+          video.removeEventListener('error', onError);
+        };
+        const onEvent = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = () => {
+          cleanup();
+          reject(new Error('Video preview failed'));
+        };
+        video.addEventListener(eventName, onEvent, { once: true });
+        video.addEventListener('error', onError, { once: true });
+      });
+    }
+
+    async function seekVideo(video, time) {
+      video.currentTime = Math.max(0, Math.min(time, Math.max(video.duration - 0.1, 0)));
+      await waitForVideoEvent(video, 'seeked');
+    }
+
+    async function createVideoPreview(file) {
+      if (!file.type.startsWith('video/')) return null;
+
+      const video = document.createElement('video');
+      const objectUrl = URL.createObjectURL(file);
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+
+      try {
+        video.src = objectUrl;
+        await waitForVideoEvent(video, 'loadedmetadata');
+
+        if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration)) {
+          return null;
+        }
+
+        const cols = 3;
+        const rows = 2;
+        const frameWidth = 180;
+        const frameHeight = Math.max(90, Math.round(video.videoHeight * (frameWidth / video.videoWidth)));
+        const canvas = document.createElement('canvas');
+        canvas.width = frameWidth * cols;
+        canvas.height = frameHeight * rows;
+
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const usableDuration = Math.max(video.duration, 1);
+        for (let i = 0; i < cols * rows; i++) {
+          const time = usableDuration * ((i + 1) / ((cols * rows) + 1));
+          await seekVideo(video, time);
+          const x = (i % cols) * frameWidth;
+          const y = Math.floor(i / cols) * frameHeight;
+          ctx.drawImage(video, x, y, frameWidth, frameHeight);
+        }
+
+        const blob = await canvasToBlob(canvas, 0.72);
+        return blob ? { kind: 'video', blob } : null;
+      } catch (error) {
+        console.warn(error);
+        return null;
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+
+    async function buildClientPreview(file) {
+      if (file.type.startsWith('image/')) return createImagePreview(file);
+      if (file.type.startsWith('video/')) return createVideoPreview(file);
+      return null;
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const uploadForm = document.getElementById('uploadForm');
+      const uploadButton = document.getElementById('uploadButton');
+      const uploadStatus = document.getElementById('uploadStatus');
+
+      if (!uploadForm) return;
+
+      uploadForm.addEventListener('submit', async (event) => {
+        const fileInput = uploadForm.querySelector('input[type="file"][name="files"]');
+        const files = Array.from(fileInput.files || []);
+        if (!files.length) return;
+
+        event.preventDefault();
+        uploadButton.disabled = true;
+        uploadButton.textContent = 'Preparing...';
+        uploadStatus.textContent = 'Creating local previews before upload';
+
+        const formData = new FormData(uploadForm);
+
+        for (let index = 0; index < files.length; index++) {
+          uploadStatus.textContent = `Creating preview ${index + 1} of ${files.length}`;
+          const preview = await buildClientPreview(files[index]);
+          if (preview) {
+            formData.append(`preview_${index}`, preview.blob, `${files[index].name}.jpg`);
+            formData.append(`preview_kind_${index}`, preview.kind);
+          }
+        }
+
+        uploadStatus.textContent = 'Uploading encrypted files and previews';
+
+        try {
+          const response = await fetch(uploadForm.action, {
+            method: 'POST',
+            body: formData,
+            credentials: 'same-origin'
+          });
+
+          if (!response.ok) throw new Error('Upload failed');
+          window.location.href = response.url || uploadForm.action;
+        } catch (error) {
+          uploadStatus.textContent = 'Upload failed. Try again.';
+          uploadButton.disabled = false;
+          uploadButton.textContent = 'Upload';
+          console.error(error);
+        }
+      });
+    });
+  </script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Segoe UI", Arial, sans-serif;
+      background:
+        radial-gradient(circle at 8% 8%, rgba(255, 209, 102, 0.26), transparent 24%),
+        radial-gradient(circle at 92% 10%, rgba(94, 234, 212, 0.22), transparent 26%),
+        linear-gradient(135deg, #f7efe5 0%, #eef6f5 48%, #f8fafc 100%);
+      color: #1f2a44;
+      margin: 0;
+      padding: 20px;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      background: rgba(255, 255, 255, 0.86);
+      padding: 28px;
+      border-radius: 8px;
+      border: 1px solid rgba(31, 42, 68, 0.08);
+      box-shadow: 0 24px 70px rgba(31, 42, 68, 0.13);
+      backdrop-filter: blur(16px);
+    }
+
+    h1, h2 {
+      color: #1f2a44;
+      margin-bottom: 20px;
+      letter-spacing: 0;
+    }
+
+    h1 {
+      min-height: 140px;
+      padding: 32px;
+      border-radius: 8px;
+      color: white;
+      background:
+        linear-gradient(135deg, rgba(31, 42, 68, 0.96), rgba(40, 114, 113, 0.92)),
+        #1f2a44;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      text-align: left;
+      overflow: hidden;
+      position: relative;
+    }
+
+    h1::after {
+      content: "";
+      width: 118px;
+      height: 118px;
+      border-radius: 50%;
+      border: 12px solid rgba(255, 255, 255, 0.76);
+      background: radial-gradient(circle, #ffd166 0 9px, #1f2a44 10px 19px, rgba(255,255,255,0.9) 20px);
+      box-shadow: 0 20px 38px rgba(0, 0, 0, 0.22);
+      flex: 0 0 auto;
+      animation: vaultFloat 5s ease-in-out infinite;
+    }
+
+    h2 {
+      font-size: 22px;
+    }
+
+    hr {
+      border: none;
+      border-top: 1px solid rgba(31, 42, 68, 0.1);
+      margin: 30px 0;
+    }
+
+    .upload-section {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 14px;
+      margin: 22px 0;
+      padding: 22px;
+      border-radius: 8px;
+      background: #fffaf4;
+      border: 1px solid rgba(231, 111, 81, 0.14);
+    }
+
+    .upload-form {
+      display: flex;
+      justify-content: flex-start;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    input[type="file"], input[type="text"], select {
+      padding: 10px 12px;
+      background: #ffffff;
+      border: 1px solid #d8dee8;
+      border-radius: 8px;
+      color: #1f2a44;
+      cursor: pointer;
+      min-height: 40px;
+    }
+
+    button, input[type="submit"], .browse {
+      background: #287271;
+      color: white;
+      border: none;
+      padding: 10px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 700;
+      transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+      box-shadow: 0 8px 18px rgba(40, 114, 113, 0.18);
+    }
+
+    button:hover, input[type="submit"]:hover, .browse:hover {
+      background: #215f5e;
+      transform: translateY(-1px);
+    }
+
+    button:disabled {
+      background: #c9d1dc;
+      cursor: not-allowed;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .breadcrumb {
+      margin-bottom: 20px;
+      padding: 12px;
+      background: #ffffff;
+      border: 1px solid rgba(31, 42, 68, 0.08);
+      border-radius: 8px;
+      font-size: 14px;
+    }
+
+    .breadcrumb a {
+      color: #287271;
+      text-decoration: none;
+      margin: 0 5px;
+      font-weight: 700;
+    }
+
+    .breadcrumb a:hover {
+      text-decoration: underline;
+    }
+
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 16px;
+      background: #ffffff;
+      border: 1px solid rgba(31, 42, 68, 0.08);
+      border-radius: 8px;
+    }
+
+    .search-sort {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .select-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding: 15px;
+      background: #eef6f5;
+      border: 1px solid rgba(40, 114, 113, 0.12);
+      border-radius: 8px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .select-all-container {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .select-all-container input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      cursor: pointer;
+    }
+
+    .select-all-container label {
+      cursor: pointer;
+      font-weight: 500;
+    }
+
+    .delete-selected-btn, .move-selected-btn {
+      background: #d95f43;
+      color: white;
+      padding: 8px 16px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: background 0.2s ease;
+    }
+
+    .move-selected-btn {
+      background: #f4a261;
+    }
+
+    .delete-selected-btn:hover:not(:disabled) {
+      background: #bf4e35;
+    }
+
+    .move-selected-btn:hover:not(:disabled) {
+      background: #e18d4c;
+    }
+
+    .delete-selected-btn:disabled, .move-selected-btn:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+    }
+
+    .files-section {
+      margin-top: 30px;
+    }
+
+    .file-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 18px;
+      justify-content: center;
+      align-items: start;
+    }
+
+    @media (max-width: 768px) {
+      .file-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .folder-card {
+      background: linear-gradient(145deg, #fff7e6, #ffe3a3);
+      border: 1px solid rgba(255, 209, 102, 0.68);
+      border-radius: 8px;
+      padding: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.08);
+    }
+
+    .folder-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 16px 30px rgba(255, 193, 7, 0.26);
+    }
+
+    .folder-card .folder-icon {
+      font-size: 48px;
+      margin-bottom: 10px;
+    }
+
+    .file-card {
+      background: #ffffff;
+      border: 1px solid rgba(31, 42, 68, 0.08);
+      border-radius: 8px;
+      padding: 12px;
+      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      min-height: 320px;
+      position: relative;
+    }
+
+    .file-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 18px 34px rgba(31, 42, 68, 0.14);
+    }
+
+    .file-checkbox-container {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      z-index: 10;
+    }
+
+    .file-checkbox {
+      width: 20px;
+      height: 20px;
+      cursor: pointer;
+      accent-color: #287271;
+    }
+
+    .file-preview {
+      width: 100%;
+      height: 200px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        linear-gradient(135deg, rgba(238, 246, 245, 0.92), rgba(255, 250, 244, 0.92));
+      border-radius: 8px;
+      overflow: hidden;
+      margin-top: 10px;
+      border: 1px solid rgba(31, 42, 68, 0.06);
+    }
+
+    .file-preview img,
+    .file-preview video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 8px;
+    }
+
+    .file-preview audio {
+      width: 90%;
+      height: 40px;
+    }
+
+    .file-name {
+      margin-top: 10px;
+      font-weight: 500;
+      font-size: 14px;
+      word-break: break-all;
+      text-align: center;
+      color: #1f2a44;
+      max-width: 100%;
+    }
+
+    .file-meta {
+      font-size: 12px;
+      color: #667085;
+      margin-top: 5px;
+    }
+
+    .file-actions {
+      margin-top: 10px;
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .file-actions button {
+      background: #eef6f5;
+      color: #1f2a44;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      transition: background 0.2s ease;
+      box-shadow: none;
+    }
+
+    .file-actions button:hover {
+      background: #d9eeee;
+    }
+
+    .modal {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(31, 42, 68, 0.52);
+      justify-content: center;
+      align-items: center;
+      z-index: 1000;
+    }
+
+    .modal-content {
+      background: white;
+      padding: 30px;
+      border-radius: 8px;
+      max-width: 400px;
+      width: 90%;
+    }
+
+    .modal-content h3 {
+      margin-bottom: 20px;
+      color: #1f2a44;
+    }
+
+    .modal-content select {
+      width: 100%;
+      margin-bottom: 20px;
+    }
+
+    .modal-buttons {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+
+    .logout {
+      display: flex;
+      justify-content: center;
+      margin-top: 40px;
+    }
+
+    .logout a {
+      text-decoration: none;
+      color: #e76f51;
+      font-weight: bold;
+      font-size: 16px;
+    }
+
+    .logout a:hover {
+      color: #bf4e35;
+    }
+
+    .folder-create {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+
+    @keyframes vaultFloat {
+      0%, 100% { transform: translateY(0) rotate(0deg); }
+      50% { transform: translateY(-8px) rotate(4deg); }
+    }
+
+    @media (max-width: 700px) {
+      body {
+        padding: 12px;
+      }
+
+      .container {
+        padding: 16px;
+      }
+
+      h1 {
+        min-height: auto;
+        padding: 24px;
+        font-size: 28px;
+      }
+
+      h1::after {
+        width: 76px;
+        height: 76px;
+        border-width: 8px;
+      }
+
+      .upload-section,
+      .toolbar {
+        padding: 14px;
+      }
+
+      .folder-create form,
+      .upload-form,
+      .search-sort {
+        width: 100%;
+      }
+
+      input[type="file"],
+      input[type="text"],
+      select,
+      .folder-create form button,
+      .upload-form button {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>Welcome, {{ username }}!</h1>
+
+    <!-- Breadcrumb Navigation -->
+    {% if current_folder %}
+    <div class="breadcrumb">
+      <a href="{{ url_for('dashboard') }}">🏠 Home</a> / 
+      {% set parts = current_folder.split('/') %}
+      {% for i in range(parts|length) %}
+        {% set path = '/'.join(parts[:i+1]) %}
+        <a href="{{ url_for('dashboard', folder=path) }}">{{ parts[i] }}</a>
+        {% if i < parts|length - 1 %} / {% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- Upload & Create Folder Section -->
+    <div class="upload-section">
+      <h2>Upload New File</h2>
+      <form id="uploadForm" class="upload-form" action="{{ url_for('dashboard', folder=current_folder) }}" method="post" enctype="multipart/form-data">
+        <input class="browse" type="file" name="files" multiple required>
+        <button id="uploadButton" type="submit">Upload</button>
+      </form>
+      <p id="uploadStatus" style="min-height: 18px; color: #667085; font-size: 13px;"></p>
+      
+      <div class="folder-create">
+        <form action="{{ url_for('dashboard', folder=current_folder) }}" method="post" style="display: flex; gap: 10px;">
+          <input type="text" name="folder_name" placeholder="New folder name" required>
+          <button type="submit" name="create_folder" value="1">Create Folder</button>
+        </form>
+      </div>
+    </div>
+
+    <hr>
+
+    <!-- Toolbar with Search and Sort -->
+    <div class="toolbar">
+      <div class="search-sort">
+        <input type="text" id="searchBox" placeholder="🔍 Search files..." onkeyup="filterFiles()" 
+               style="width: 250px;">
+        <select id="sortSelect" onchange="sortFiles()">
+          <option value="name" {% if sort_by == 'name' %}selected{% endif %}>Sort by Name</option>
+          <option value="date" {% if sort_by == 'date' %}selected{% endif %}>Sort by Date</option>
+          <option value="size" {% if sort_by == 'size' %}selected{% endif %}>Sort by Size</option>
+          <option value="type" {% if sort_by == 'type' %}selected{% endif %}>Sort by Type</option>
+        </select>
+      </div>
+      <div style="color: #666; font-size: 14px;">
+        {{ file_count }} files • {{ total_size }}
+      </div>
+    </div>
+
+    <!-- Files Section -->
+    <div class="files-section">
+      <h2>Your Files</h2>
+
+      {% if files or folders %}
+      <!-- Multi-Select Controls -->
+      <div class="select-controls">
+        <div class="select-all-container">
+          <input type="checkbox" id="selectAll" onchange="toggleSelectAll()">
+          <label for="selectAll">Select All</label>
+        </div>
+        <div style="display: flex; gap: 10px;">
+          <button id="moveSelected" class="move-selected-btn" onclick="moveSelected()" disabled>
+            Move Selected
+          </button>
+          <button id="deleteSelected" class="delete-selected-btn" onclick="deleteSelected()" disabled>
+            Delete Selected
+          </button>
+        </div>
+      </div>
+
+      <!-- Hidden form for multi-delete -->
+      <form id="multiDeleteForm" action="/delete_multiple" method="post" style="display: none;">
+        <input type="hidden" name="current_folder" value="{{ current_folder }}">
+      </form>
+
+      <div class="file-grid">
+        <!-- Folders -->
+        {% for folder in folders %}
+        <div class="folder-card" onclick="window.location.href='{{ url_for('dashboard', folder=(current_folder + '/' + folder) if current_folder else folder) }}'">
+          <div class="folder-icon">📁</div>
+          <div class="file-name">{{ folder }}</div>
+          <form action="{{ url_for('delete_folder', foldername=folder) }}" method="post" onclick="event.stopPropagation();" style="margin-top: 10px;">
+            <input type="hidden" name="current_folder" value="{{ current_folder }}">
+            <button type="submit" style="background: #d32f2f;" onclick="return confirm('Delete this folder and all its contents?')">Delete Folder</button>
+          </form>
+        </div>
+        {% endfor %}
+
+        <!-- Files -->
+        {% for file in files %}
+        <div class="file-card">
+          <div class="file-checkbox-container">
+            <input type="checkbox" class="file-checkbox" name="selected_files" value="{{ file.hashed }}" 
+                   onchange="updateDeleteButton()" 
+                   form="multiDeleteForm">
+          </div>
+
+          <div class="file-preview">
+            {% if file.hashed.endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')) %}
+            <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
+                 data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
+                 alt="{{ file.original }}"
+                 onload="previewLoaded(this)"
+                 onerror="retryPreview(this)">
+            <div class="preview-pending" style="display:none; text-align:center; color:#667085; align-items:center; justify-content:center; height:100%; flex-direction:column;">
+              <p style="font-size: 40px;">Image</p>
+              <p style="font-size:12px;">Generating preview...</p>
+            </div>
+            
+            {% elif file.hashed.endswith(('.mp4', '.webm', '.mov', '.mkv', '.avi')) %}
+            <!-- Show image strip instead of video -->
+            <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}" 
+                data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
+                alt="{{ file.original }}" 
+                style="width: 100%; height: 100%; object-fit: contain;"
+                onload="previewLoaded(this)"
+                onerror="retryPreview(this)">
+            <div class="preview-pending" style="display:none; text-align:center; color:#667085; align-items:center; justify-content:center; height:100%; flex-direction:column;">
+              <p style="font-size: 48px;">🎬</p>
+              <p style="font-size:12px;">Generating preview...</p>
+            </div>
+            
+            {% elif file.hashed.endswith(('.mp3', '.wav', '.ogg')) %}
+            <audio controls preload="none">
+              <source src="{{ url_for('view_file', filetype='decrypted', filename=file.hashed) }}">
+            </audio>
+            
+            {% else %}
+            <div style="text-align:center; color:#999; padding:20px;">
+              <p>📄</p>
+              <p>{{ file.original.split('.')[-1].upper() }}</p>
+            </div>  
+            {% endif %}
+          </div>
+
+          <p class="file-name">{{ file.original }}</p>
+          <p class="file-meta">{{ file.size_formatted }}</p>
+
+          <div class="file-actions">
+            <form action="{{ url_for('download_file', filetype='decrypted', filename=file.hashed) }}" method="get">
+              <input type="hidden" name="folder" value="{{ current_folder }}">
+              <button type="submit">Download</button>
+            </form>
+            <form action="{{ url_for('delete_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}" method="post">
+              <input type="hidden" name="current_folder" value="{{ current_folder }}">
+              <button type="submit">Delete</button>
+            </form>
+            <button onclick="openFullscreen('{{ url_for('view_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}')">
+              Fullscreen
+            </button>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p style="text-align:center;">No files or folders yet.</p>
+      {% endif %}
+    </div>
+
+    <hr>
+
+    <!-- Logout -->
+    <div class="logout">
+      <a href="{{ url_for('logout') }}">Logout</a>
+    </div>
+  </div>
+
+  <!-- Move Modal -->
+  <div id="moveModal" class="modal">
+    <div class="modal-content">
+      <h3>Move Files To:</h3>
+      <select id="targetFolder">
+        <option value="">Root Directory</option>
+        {% for folder in folders %}
+        <option value="{{ (current_folder + '/' + folder) if current_folder else folder }}">{{ folder }}</option>
+        {% endfor %}
+      </select>
+      <div class="modal-buttons">
+        <button onclick="closeMoveModal()" style="background: #999;">Cancel</button>
+        <button onclick="confirmMove()">Move</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

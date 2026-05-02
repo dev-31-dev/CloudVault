@@ -1,0 +1,20 @@
+
+services:
+  web:
+    build: .
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./local_data:/app/Local_Server
+    environment:
+      - FLASK_APP=app.py
+      - DATA_DIR=/app/Local_Server
+      - SECRET_KEY=${SECRET_KEY:-dev-only-change-me}
+      - ADMIN_USER=${ADMIN_USER:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-change-me}
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_KEY=${SUPABASE_KEY:-}
+      - B2_ENDPOINT=${B2_ENDPOINT:-}
+      - B2_KEY_ID=${B2_KEY_ID:-}
+      - B2_APPLICATION_KEY=${B2_APPLICATION_KEY:-}
+      - B2_BUCKET_NAME=${B2_BUCKET_NAME:-}
