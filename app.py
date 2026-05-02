@@ -1,11 +1,14 @@
 import os
 import shutil
 import re
+import hashlib
+import threading
 from flask import render_template, url_for, redirect, request, session, make_response
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from config import app, users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME, ADMIN_USER, ADMIN_PASSWORD
 from utils import *
+from utils import sync_local_to_b2, get_bucket_usage
 
 def is_admin():
     return session.get("username") == ADMIN_USER
@@ -47,7 +50,8 @@ def admin_panel():
         return redirect(url_for("login_user"))
     users = load_users()
     active_user = session.get("username", None)
-    return render_template("admin_panel.html", users=users, active_user=active_user)
+    bucket_usage = get_bucket_usage()
+    return render_template("admin_panel.html", users=users, active_user=active_user, bucket_usage=bucket_usage)
 
 @app.route("/admin/shutdown",methods=['POST'])
 def admin_shutdown():
@@ -84,6 +88,20 @@ def admin_remove_user():
         if os.path.exists(user_folder):
             shutil.rmtree(user_folder)
     return redirect(url_for("admin_panel"))
+
+@app.route("/admin/sync_b2", methods=["POST"])
+def admin_sync_b2():
+    if not is_admin():
+        return redirect(url_for("login_user"))
+    result = sync_local_to_b2()
+    # Show result as a simple page
+    return (
+        f"<h2>Sync Complete</h2>"
+        f"<p>Uploaded: {result.get('uploaded', 0)}</p>"
+        f"<p>Already in bucket: {result.get('skipped', 0)}</p>"
+        f"<p>Errors: {result.get('errors', 0)}</p>"
+        f"<a href='/admin/panel'>Back to Admin Panel</a>"
+    )
 
 #===============================================LOGIN======================================================#
 @app.route('/register', methods=['GET','POST'])
@@ -215,7 +233,7 @@ def dashboard():
     
     mapping = load_file_mapping(username)
     files_info = get_file_info_from_encrypted(username, enc_dir)
-    folders = []
+    folders = set()
     if s3_client:
         prefix = f"{username}/encrypted/"
         if current_folder:
@@ -224,14 +242,15 @@ def dashboard():
             response = s3_client.list_objects_v2(Bucket=B2_BUCKET_NAME, Prefix=prefix, Delimiter='/')
             for prefix_obj in response.get('CommonPrefixes', []):
                 folder_name = prefix_obj['Prefix'].rstrip('/').split('/')[-1]
-                folders.append(folder_name)
+                folders.add(folder_name)
         except Exception as e:
             print(f"B2 folders failed: {e}")
-    elif os.path.exists(enc_dir):
+    if os.path.exists(enc_dir):
         for item in os.listdir(enc_dir):
             item_path = os.path.join(enc_dir, item)
             if os.path.isdir(item_path):
-                folders.append(item)
+                folders.add(item)
+    folders = sorted(folders)
     sort_by = request.args.get('sort', 'name')
     files_info = sort_files(files_info, sort_by)
     for file in files_info:
@@ -519,7 +538,15 @@ def serve_cached_preview(filename):
     if not target:
         print(f"Cache not found for: {filename}")
         return "Cache not found", 404
-        
+    
+    # Generate ETag from file modification time + size for browser caching
+    file_stat = os.stat(target)
+    etag = hashlib.md5(f"{target}:{file_stat.st_mtime}:{file_stat.st_size}".encode()).hexdigest()
+    
+    # Check If-None-Match header - return 304 if browser already has this version
+    if request.headers.get('If-None-Match') == etag:
+        return make_response('', 304)
+    
     try:
         with open(target, "rb") as f:
             enc_bytes = f.read()
@@ -549,6 +576,8 @@ def serve_cached_preview(filename):
             rv.headers['Content-Range'] = f'bytes {start}-{end}/{file_size}'
             rv.headers['Accept-Ranges'] = 'bytes'
             rv.headers['Content-Length'] = str(len(chunk))
+            rv.headers['Cache-Control'] = 'private, max-age=86400'
+            rv.headers['ETag'] = etag
             return rv
 
     # no Range header -> send whole file
@@ -556,7 +585,23 @@ def serve_cached_preview(filename):
     rv.headers['Content-Type'] = mime
     rv.headers['Content-Length'] = str(file_size)
     rv.headers['Accept-Ranges'] = 'bytes'
+    # Cache previews in browser for 24 hours - they rarely change
+    rv.headers['Cache-Control'] = 'private, max-age=86400'
+    rv.headers['ETag'] = etag
     return rv
+
+# Auto-sync local files to B2 on startup (works with Gunicorn)
+if s3_client and not os.environ.get('WERKZEUG_RUN_MAIN'):
+    def bg_sync():
+        print("Running startup sync to B2 in background...")
+        try:
+            result = sync_local_to_b2()
+            print(f"Startup sync: {result.get('uploaded', 0)} new files pushed, {result.get('skipped', 0)} already synced.")
+        except Exception as e:
+            print(f"Startup sync failed: {e}")
+    
+    t = threading.Thread(target=bg_sync, daemon=True)
+    t.start()
 
 if __name__ == "__main__":
     app.run(debug=True,host="0.0.0.0",port=5000)

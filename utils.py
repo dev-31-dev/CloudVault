@@ -2,6 +2,7 @@ import os
 import json
 import shutil
 import hashlib
+import re
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
 
@@ -255,6 +256,51 @@ def get_file_extension(filename):
         return '.' + filename.rsplit('.', 1)[1]
     return ''
 
+def is_hashed_filename(filename):
+    """Return True for stored names like 16hex.ext."""
+    name_without_ext = os.path.splitext(filename)[0]
+    return re.fullmatch(r"[0-9a-f]{16}", name_without_ext or "") is not None
+
+def repair_rehashed_encrypted_files(username, enc_dir, mapping):
+    """Undo older migration runs that rehashed already-hashed encrypted files."""
+    if not os.path.exists(enc_dir):
+        return False
+
+    changed = False
+    base_enc = enc_dir
+
+    for root, dirs, files in os.walk(enc_dir):
+        rel_folder = os.path.relpath(root, base_enc)
+        rel_folder = '' if rel_folder == '.' else rel_folder.replace('\\', '/')
+
+        for filename in files:
+            if not filename.endswith('.e'):
+                continue
+
+            stored_name = filename[:-2]
+            mapping_key = os.path.join(rel_folder, stored_name).replace('\\', '/') if rel_folder else stored_name
+            mapped_name = mapping.get(mapping_key)
+
+            if not mapped_name or not is_hashed_filename(mapped_name) or mapped_name not in mapping:
+                continue
+
+            old_path = os.path.join(root, filename)
+            repaired_path = os.path.join(root, mapped_name + '.e')
+
+            if os.path.exists(repaired_path):
+                mapping.pop(mapping_key, None)
+                changed = True
+                continue
+
+            os.rename(old_path, repaired_path)
+            repaired_key = os.path.join(rel_folder, mapped_name).replace('\\', '/') if rel_folder else mapped_name
+            mapping[repaired_key] = mapping[mapped_name]
+            mapping.pop(mapping_key, None)
+            changed = True
+            print(f"Repaired rehashed encrypted file: {stored_name}.e -> {mapped_name}.e")
+
+    return changed
+
 def decrypt_bytes(enc_data: bytes, key: bytes) -> bytes:
     """
     Decrypts bytes produced by encrypt_file (nonce + ciphertext + tag).
@@ -283,11 +329,14 @@ def migrate_existing_files(username):
         return
     
     mapping = load_file_mapping(username)
-    needs_save = False
+    needs_save = repair_rehashed_encrypted_files(username, enc_dir, mapping)
     
     # Check decrypted folder for unhashed files
     if os.path.exists(dec_dir):
         for filename in os.listdir(dec_dir):
+            if is_hashed_filename(filename):
+                continue
+
             file_hash = get_file_hash(username, filename)
             file_ext = get_file_extension(filename)
             hashed_name = file_hash + file_ext
@@ -311,6 +360,9 @@ def migrate_existing_files(username):
                 continue
             
             original_name = filename[:-2]  # Remove .e extension
+            if is_hashed_filename(original_name):
+                continue
+
             file_hash = get_file_hash(username, original_name)
             file_ext = get_file_extension(original_name)
             hashed_name = file_hash + file_ext
@@ -330,79 +382,80 @@ def migrate_existing_files(username):
     if needs_save:
         save_file_mapping(username, mapping)
 def get_file_info_from_encrypted(username, enc_dir):
-    """Get file info from encrypted directory"""
+    """Get merged file info from local encrypted storage and optional object storage."""
     mapping = load_file_mapping(username)
-    files_info = []
+    files_by_hash = {}
     
     user_folder = os.path.join(users_dir, username)
     base_enc = os.path.join(user_folder, "encrypted")
     current_folder = os.path.relpath(enc_dir, base_enc)
     if current_folder == '.' or current_folder == base_enc:
         current_folder = ''
+
+    if os.path.exists(enc_dir):
+        for enc_file in os.listdir(enc_dir):
+            if not enc_file.endswith('.e'):
+                continue
+                
+            file_path = os.path.join(enc_dir, enc_file)
+            
+            if not os.path.isfile(file_path):
+                continue
+            
+            hashed_file = enc_file.replace('.e', '')
+            
+            try:
+                if enc_dir != base_enc:
+                    folder_rel = os.path.relpath(enc_dir, base_enc)
+                    mapping_key = os.path.join(folder_rel, hashed_file).replace('\\', '/')
+                else:
+                    mapping_key = hashed_file
+                
+                original_name = mapping.get(mapping_key, mapping.get(hashed_file, hashed_file))
+            except:
+                original_name = mapping.get(hashed_file, hashed_file)
+            
+            file_stat = os.stat(file_path)
+            
+            files_by_hash[hashed_file] = {
+                'hashed': hashed_file,
+                'original': original_name,
+                'size': file_stat.st_size,
+                'modified': file_stat.st_mtime,
+                'type': get_file_extension(original_name).lower(),
+                'source': 'local'
+            }
         
     if s3_client:
         prefix = f"{username}/encrypted/"
         if current_folder:
             prefix += f"{current_folder}/"
         try:
-            from config import B2_BUCKET_NAME
             response = s3_client.list_objects_v2(Bucket=B2_BUCKET_NAME, Prefix=prefix, Delimiter='/')
             for obj in response.get('Contents', []):
                 key = obj['Key']
                 if key.endswith('/'): continue
                 enc_file = key.split('/')[-1]
+                if not enc_file.endswith('.e'):
+                    continue
+
                 hashed_file = enc_file.replace('.e', '')
                 
                 mapping_key = os.path.join(current_folder, hashed_file).replace('\\', '/') if current_folder else hashed_file
                 original_name = mapping.get(mapping_key, mapping.get(hashed_file, hashed_file))
-                
-                files_info.append({
+
+                files_by_hash.setdefault(hashed_file, {
                     'hashed': hashed_file,
                     'original': original_name,
                     'size': obj['Size'],
                     'modified': obj['LastModified'].timestamp(),
-                    'type': get_file_extension(original_name).lower()
+                    'type': get_file_extension(original_name).lower(),
+                    'source': 'cloud'
                 })
-            return files_info
         except Exception as e:
             print(f"B2 list failed: {e}")
-            
-    if not os.path.exists(enc_dir):
-        return files_info
-    
-    for enc_file in os.listdir(enc_dir):
-        if not enc_file.endswith('.e'):
-            continue
-            
-        file_path = os.path.join(enc_dir, enc_file)
         
-        if not os.path.isfile(file_path):
-            continue
-        
-        hashed_file = enc_file.replace('.e', '')
-        
-        try:
-            if enc_dir != base_enc:
-                folder_rel = os.path.relpath(enc_dir, base_enc)
-                mapping_key = os.path.join(folder_rel, hashed_file).replace('\\', '/')
-            else:
-                mapping_key = hashed_file
-            
-            original_name = mapping.get(mapping_key, mapping.get(hashed_file, hashed_file))
-        except:
-            original_name = mapping.get(hashed_file, hashed_file)
-        
-        file_stat = os.stat(file_path)
-        
-        files_info.append({
-            'hashed': hashed_file,
-            'original': original_name,
-            'size': file_stat.st_size,
-            'modified': file_stat.st_mtime,
-            'type': get_file_extension(original_name).lower()
-        })
-        
-    return files_info
+    return list(files_by_hash.values())
 
 def sort_files(files_info, sort_by='name'):
     """Sort files based on criteria"""
@@ -460,17 +513,20 @@ def download_cache_from_b2(cache_filename):
 
 def get_folder_stats(username, enc_dir):
     """Get total size and count of files (including B2)"""
-    total_size = 0
-    file_count = 0
-    
-    # Check B2
+    files_by_key = {}
+    user_folder = os.path.join(users_dir, username)
+    base_enc = os.path.join(user_folder, "encrypted")
+    current_folder = os.path.relpath(enc_dir, base_enc)
+    if current_folder == '.' or current_folder == base_enc:
+        current_folder = ''
+
+    if os.path.exists(enc_dir):
+        for f in os.listdir(enc_dir):
+            fp = os.path.join(enc_dir, f)
+            if os.path.isfile(fp) and f.endswith('.e'):
+                files_by_key[f.replace('.e', '')] = os.path.getsize(fp)
+
     if s3_client:
-        user_folder = os.path.join(users_dir, username)
-        base_enc = os.path.join(user_folder, "encrypted")
-        current_folder = os.path.relpath(enc_dir, base_enc)
-        if current_folder == '.' or current_folder == base_enc:
-            current_folder = ''
-            
         prefix = f"{username}/encrypted/"
         if current_folder:
             prefix += f"{current_folder}/"
@@ -478,37 +534,177 @@ def get_folder_stats(username, enc_dir):
         try:
             response = s3_client.list_objects_v2(Bucket=B2_BUCKET_NAME, Prefix=prefix, Delimiter='/')
             for obj in response.get('Contents', []):
-                if not obj['Key'].endswith('/'):
-                    total_size += obj['Size']
-                    file_count += 1
-            
-            # Format size
-            size_str = "0.0 B"
-            temp_size = total_size
-            for unit in ['B', 'KB', 'MB', 'GB']:
-                if temp_size < 1024:
-                    size_str = f"{temp_size:.1f} {unit}"
-                    break
-                temp_size /= 1024
-            else:
-                size_str = f"{temp_size:.1f} TB"
+                key = obj['Key']
+                if not key.endswith('.e'):
+                    continue
+                hashed_file = key.split('/')[-1].replace('.e', '')
+                files_by_key.setdefault(hashed_file, obj['Size'])
+        except Exception as e:
+            print(f"B2 stats failed: {e}")
                 
-            return file_count, size_str
-        except:
-            pass
+    total_size = sum(files_by_key.values())
+    file_count = len(files_by_key)
 
-    # Fallback to local
-    if os.path.exists(enc_dir):
-        for f in os.listdir(enc_dir):
-            fp = os.path.join(enc_dir, f)
-            if os.path.isfile(fp):
-                total_size += os.path.getsize(fp)
-                file_count += 1
-                
-    # Convert to human readable
     for unit in ['B', 'KB', 'MB', 'GB']:
         if total_size < 1024:
             return file_count, f"{total_size:.1f} {unit}"
         total_size /= 1024
     return file_count, f"{total_size:.1f} TB"
-#===============================================ADMIN====================================================#
+def sync_local_to_b2():
+    """
+    Sync all local encrypted files and cache previews to B2.
+    Uploads anything that exists locally but is missing from the bucket.
+    Returns a dict with sync stats.
+    """
+    if not s3_client:
+        return {"error": "B2 client not configured", "uploaded": 0, "skipped": 0}
+
+    uploaded = 0
+    skipped = 0
+    errors = []
+
+    # --- 0. Get all existing keys in B2 to avoid HeadObject 403 errors ---
+    existing_b2_keys = set()
+    try:
+        paginator = s3_client.get_paginator('list_objects_v2')
+        for page in paginator.paginate(Bucket=B2_BUCKET_NAME):
+            for obj in page.get('Contents', []):
+                existing_b2_keys.add(obj['Key'])
+    except Exception as e:
+        print(f"Failed to list B2 objects for sync: {e}")
+        return {"error": str(e), "uploaded": 0, "skipped": 0}
+
+    # --- 1. Sync user encrypted files ---
+    if os.path.exists(users_dir):
+        for username in os.listdir(users_dir):
+            user_enc_dir = os.path.join(users_dir, username, "encrypted")
+            if not os.path.isdir(user_enc_dir):
+                continue
+
+            for root, dirs, files in os.walk(user_enc_dir):
+                for filename in files:
+                    if not filename.endswith('.e'):
+                        continue
+
+                    local_path = os.path.join(root, filename)
+                    # Build the B2 key: username/encrypted/[subfolder/]filename
+                    rel_path = os.path.relpath(root, user_enc_dir)
+                    if rel_path == '.':
+                        b2_key = f"{username}/encrypted/{filename}"
+                    else:
+                        rel_path = rel_path.replace('\\', '/')
+                        b2_key = f"{username}/encrypted/{rel_path}/{filename}"
+
+                    # Check if already exists in B2
+                    if b2_key in existing_b2_keys:
+                        skipped += 1  # Already exists
+                    else:
+                        # Not in B2 — upload it
+                        try:
+                            s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
+                            uploaded += 1
+                            existing_b2_keys.add(b2_key)
+                            print(f"Synced to B2: {b2_key}")
+                        except Exception as e:
+                            errors.append(f"{b2_key}: {e}")
+                            print(f"Sync upload failed for {b2_key}: {e}")
+
+    # --- 2. Sync cache/preview files ---
+    if os.path.exists(cache_dir):
+        for filename in os.listdir(cache_dir):
+            local_path = os.path.join(cache_dir, filename)
+            if not os.path.isfile(local_path):
+                continue
+
+            b2_key = f"cache/{filename}"
+            if b2_key in existing_b2_keys:
+                skipped += 1
+            else:
+                try:
+                    s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
+                    uploaded += 1
+                    existing_b2_keys.add(b2_key)
+                    print(f"Synced preview to B2: {b2_key}")
+                except Exception as e:
+                    errors.append(f"{b2_key}: {e}")
+                    print(f"Sync preview failed for {b2_key}: {e}")
+
+    result = {
+        "uploaded": uploaded,
+        "skipped": skipped,
+        "errors": len(errors),
+        "error_details": errors[:10]  # Cap at 10 for readability
+    }
+    print(f"Sync complete: {uploaded} uploaded, {skipped} already in bucket, {len(errors)} errors")
+    return result
+
+def get_bucket_usage():
+    """
+    Get bucket storage usage by listing all objects.
+    Returns usage stats against Backblaze free tier limits.
+    """
+    # Backblaze B2 free tier limits
+    FREE_STORAGE_BYTES = 10 * 1024 * 1024 * 1024  # 10 GB
+    FREE_EGRESS_BYTES = 1 * 1024 * 1024 * 1024     # 1 GB/day
+    FREE_CLASS_B = 2500    # downloads/day
+    FREE_CLASS_C = 2500    # list/info operations/day
+
+    if not s3_client:
+        return None
+
+    total_size = 0
+    file_count = 0
+    user_sizes = {}  # per-user breakdown
+
+    try:
+        # List ALL objects in the bucket (paginate)
+        paginator = s3_client.get_paginator('list_objects_v2')
+        for page in paginator.paginate(Bucket=B2_BUCKET_NAME):
+            for obj in page.get('Contents', []):
+                total_size += obj['Size']
+                file_count += 1
+                # Track per-user usage
+                key_parts = obj['Key'].split('/')
+                if len(key_parts) >= 2 and key_parts[0] != 'cache':
+                    username = key_parts[0]
+                    user_sizes[username] = user_sizes.get(username, 0) + obj['Size']
+                elif key_parts[0] == 'cache':
+                    user_sizes['_cache'] = user_sizes.get('_cache', 0) + obj['Size']
+    except Exception as e:
+        print(f"Bucket usage check failed: {e}")
+        return None
+
+    # Format sizes
+    def fmt(b):
+        for unit in ['B', 'KB', 'MB', 'GB']:
+            if b < 1024:
+                return f"{b:.2f} {unit}"
+            b /= 1024
+        return f"{b:.2f} TB"
+
+    storage_pct = (total_size / FREE_STORAGE_BYTES) * 100 if FREE_STORAGE_BYTES else 0
+
+    # Per-user breakdown formatted
+    user_breakdown = {}
+    for user, size in sorted(user_sizes.items(), key=lambda x: x[1], reverse=True):
+        label = "Previews/Cache" if user == '_cache' else user
+        user_breakdown[label] = {
+            'size': fmt(size),
+            'bytes': size,
+            'pct': round((size / FREE_STORAGE_BYTES) * 100, 1)
+        }
+
+    return {
+        'total_size': fmt(total_size),
+        'total_bytes': total_size,
+        'file_count': file_count,
+        'storage_limit': fmt(FREE_STORAGE_BYTES),
+        'storage_pct': round(storage_pct, 1),
+        'egress_limit': fmt(FREE_EGRESS_BYTES),
+        'class_b_limit': FREE_CLASS_B,
+        'class_c_limit': FREE_CLASS_C,
+        'users': user_breakdown
+    }
+
+#===============================================ADMIN====================================================
+
