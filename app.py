@@ -27,6 +27,11 @@ from utils import *
 from utils import sync_local_to_b2, get_bucket_usage, get_user_sync_status, sync_user_to_b2, push_single_file_to_b2, pull_single_file_from_b2, delete_single_file_from_b2
 
 init_db()
+try:
+    from utils import load_database_from_supabase
+    load_database_from_supabase()
+except Exception as e:
+    print(f"Failed to load db from supabase on startup: {e}")
 
 def is_admin():
     return session.get("username") == ADMIN_USER
@@ -167,8 +172,6 @@ def admin_panel():
     if not is_admin():
         return redirect(url_for("login_user"))
     users = load_users()
-from utils import load_database_from_supabase
-load_database_from_supabase()
     active_user = session.get("username", None)
     bucket_usage = get_bucket_usage()
     storage_usage = get_all_users_storage_usage(users)
@@ -200,8 +203,6 @@ def admin_remove_user():
     username = request.form.get("username")
     user_folder = os.path.join(users_dir, username)
     users = load_users()
-from utils import load_database_from_supabase
-load_database_from_supabase()
     if username in users:
         users.pop(username)
         save_users(users)
@@ -580,14 +581,19 @@ def download_file(filetype, filename):
         if folder:
             b2_key += f"{folder}/"
         b2_key += f"{filename}.e"
-        enc_bytes = b2_download_bytes(b2_key)
-        # Cache locally so future views are free and previews work
-        if enc_bytes:
-            record_transfer_event(username, "download", "bucket", len(enc_bytes))
-            os.makedirs(enc_dir, exist_ok=True)
-            with open(enc_path, 'wb') as f:
-                f.write(enc_bytes)
-            print(f"Cached {filename} locally from B2.")
+        # Download directly to disk to avoid MemoryError and truncation
+        if s3_client:
+            try:
+                os.makedirs(enc_dir, exist_ok=True)
+                s3_client.download_file(B2_BUCKET_NAME, b2_key, enc_path)
+                file_size = os.path.getsize(enc_path)
+                record_transfer_event(username, "download", "bucket", file_size)
+                print(f"Cached {filename} locally from B2.")
+                with open(enc_path, 'rb') as f:
+                    enc_bytes = f.read()
+            except Exception as e:
+                print(f"B2 download failed: {e}")
+                enc_bytes = None
     
     if enc_bytes is None:
         return "File not found", 404
@@ -635,14 +641,19 @@ def view_file(filetype, filename):
         if folder:
             b2_key += f"{folder}/"
         b2_key += f"{filename}.e"
-        enc_bytes = b2_download_bytes(b2_key)
-        # Cache locally so future views are free and previews work
-        if enc_bytes:
-            record_transfer_event(username, "view", "bucket", len(enc_bytes))
-            os.makedirs(enc_dir, exist_ok=True)
-            with open(enc_path, 'wb') as f:
-                f.write(enc_bytes)
-            print(f"Cached {filename} locally from B2.")
+        # Download directly to disk to avoid MemoryError and truncation
+        if s3_client:
+            try:
+                os.makedirs(enc_dir, exist_ok=True)
+                s3_client.download_file(B2_BUCKET_NAME, b2_key, enc_path)
+                file_size = os.path.getsize(enc_path)
+                record_transfer_event(username, "view", "bucket", file_size)
+                print(f"Cached {filename} locally from B2.")
+                with open(enc_path, 'rb') as f:
+                    enc_bytes = f.read()
+            except Exception as e:
+                print(f"B2 download failed: {e}")
+                enc_bytes = None
     
     if enc_bytes is None:
         return "File not found", 404
