@@ -172,6 +172,41 @@
             box-shadow: 0 10px 24px rgba(31, 42, 68, 0.06);
         }
 
+        .storage-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 12px;
+            margin-top: 14px;
+        }
+
+        .storage-card {
+            background: #ffffff;
+            border: 1px solid rgba(31, 42, 68, 0.08);
+            border-radius: 8px;
+            padding: 14px;
+        }
+
+        .storage-card-header {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 10px;
+            font-weight: 800;
+        }
+
+        .storage-card small {
+            color: #64748b;
+            font-weight: 600;
+        }
+
+        .meter-bar.warning {
+            background: #f4a261;
+        }
+
+        .meter-bar.full {
+            background: #d95f43;
+        }
+
         .usage-section h3 {
             margin-top: 0;
             margin-bottom: 16px;
@@ -285,6 +320,45 @@
             {% endfor %}
         </ul>
 
+        {% if storage_usage %}
+        <div class="usage-section">
+            <h3>Storage Limits</h3>
+            <div class="meter-container">
+                <div class="meter-bar {{ storage_usage.total.status }}" style="width: {{ storage_usage.total.pct }}%;"></div>
+            </div>
+            <div class="usage-stats">
+                <span>{{ storage_usage.total.used }} Used</span>
+                <span>{{ storage_usage.total.pct }}% of {{ storage_usage.total.limit }}</span>
+            </div>
+            <div class="usage-stats" style="margin-bottom: 0;">
+                <span>Total Files: {{ storage_usage.total.file_count }}</span>
+                <span>Per User Limit: {{ storage_usage.per_user_limit }}</span>
+            </div>
+
+            <div class="storage-grid">
+                {% for user, data in storage_usage.users.items() %}
+                <div class="storage-card">
+                    <div class="storage-card-header">
+                        <span>{{ user }}</span>
+                        <small>{{ data.pct }}%</small>
+                    </div>
+                    <div class="meter-container">
+                        <div class="meter-bar {{ data.status }}" style="width: {{ data.pct }}%;"></div>
+                    </div>
+                    <div class="user-breakdown-item">
+                        <span>{{ data.used }} / {{ data.limit }}</span>
+                        <span>{{ data.file_count }} files</span>
+                    </div>
+                    <div class="user-breakdown-item">
+                        <span>Remaining</span>
+                        <span>{{ data.remaining }}</span>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
         {% if bucket_usage %}
         <div class="usage-section">
             <h3>Cloud Storage Usage (Free Tier)</h3>
@@ -306,6 +380,30 @@
             <div class="user-breakdown">
                 <h4 style="margin-bottom: 8px; font-size: 15px;">Breakdown:</h4>
                 {% for user, data in bucket_usage.users.items() %}
+                <div class="user-breakdown-item">
+                    <span>{{ user }}</span>
+                    <span>{{ data.size }} ({{ data.pct }}%)</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if egress_usage %}
+        <div class="usage-section">
+            <h3>Bucket Egress Today</h3>
+            <div class="meter-container">
+                <div class="meter-bar {{ egress_usage.status }}" style="width: {{ egress_usage.pct }}%; {% if egress_usage.pct > 90 %}background: #d95f43;{% endif %}"></div>
+            </div>
+            <div class="usage-stats">
+                <span>{{ egress_usage.used }} Used</span>
+                <span>{{ egress_usage.pct }}% of {{ egress_usage.limit }}/day</span>
+            </div>
+            {% if egress_usage.users %}
+            <div class="user-breakdown">
+                <h4 style="margin-bottom: 8px; font-size: 15px;">Egress by User:</h4>
+                {% for user, data in egress_usage.users.items() %}
                 <div class="user-breakdown-item">
                     <span>{{ user }}</span>
                     <span>{{ data.size }} ({{ data.pct }}%)</span>

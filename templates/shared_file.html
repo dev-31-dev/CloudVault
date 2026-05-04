@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shared File - Secure Vault</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      font-family: "Segoe UI", Arial, sans-serif;
+      background:
+        radial-gradient(circle at 12% 12%, rgba(255, 209, 102, 0.22), transparent 24%),
+        radial-gradient(circle at 86% 10%, rgba(94, 234, 212, 0.2), transparent 26%),
+        linear-gradient(135deg, #f7efe5 0%, #eef6f5 48%, #f8fafc 100%);
+      color: #1f2a44;
+      padding: 24px;
+      display: grid;
+      place-items: center;
+    }
+
+    .panel {
+      width: min(560px, 100%);
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(31, 42, 68, 0.08);
+      border-radius: 8px;
+      padding: 28px;
+      box-shadow: 0 24px 70px rgba(31, 42, 68, 0.13);
+    }
+
+    h1 {
+      font-size: 28px;
+      margin-bottom: 10px;
+      word-break: break-word;
+    }
+
+    p {
+      color: #667085;
+      line-height: 1.6;
+      margin-bottom: 18px;
+    }
+
+    .meta {
+      display: grid;
+      gap: 8px;
+      padding: 14px;
+      background: #fffaf4;
+      border: 1px solid rgba(31, 42, 68, 0.08);
+      border-radius: 8px;
+      margin-bottom: 20px;
+      font-size: 14px;
+    }
+
+    .viewer {
+      width: 100%;
+      margin-bottom: 20px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #eef6f5;
+      border: 1px solid rgba(31, 42, 68, 0.08);
+      display: grid;
+      place-items: center;
+    }
+
+    .viewer img,
+    .viewer video {
+      width: 100%;
+      max-height: 70vh;
+      object-fit: contain;
+      display: block;
+    }
+
+    .viewer audio {
+      width: 100%;
+      padding: 18px;
+    }
+
+    .viewer-placeholder {
+      min-height: 180px;
+      padding: 28px;
+      text-align: center;
+      color: #667085;
+      display: grid;
+      place-items: center;
+    }
+
+    .download {
+      display: inline-block;
+      background: #287271;
+      color: white;
+      text-decoration: none;
+      border-radius: 8px;
+      padding: 11px 16px;
+      font-weight: 800;
+      box-shadow: 0 8px 18px rgba(40, 114, 113, 0.18);
+    }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <h1>{{ file.original_name }}</h1>
+    {% if inline_url %}
+    <div class="viewer">
+      {% if mime.startswith('image/') %}
+      <img src="{{ inline_url }}" alt="{{ file.original_name }}">
+      {% elif mime.startswith('video/') %}
+      <video controls preload="metadata" src="{{ inline_url }}"></video>
+      {% elif mime.startswith('audio/') %}
+      <audio controls src="{{ inline_url }}"></audio>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="viewer">
+      <div class="viewer-placeholder">Preview is not available for this file type.</div>
+    </div>
+    {% endif %}
+    <div class="meta">
+      <div>Visits: {{ view_count }}{% if share.max_views %} / {{ share.max_views }}{% endif %}</div>
+      <div>Downloads: {{ share.download_count }}</div>
+      {% if share.expires_at %}<div>Expires: {{ share.expires_at }}</div>{% endif %}
+    </div>
+    <a class="download" href="{{ download_url }}">Download</a>
+  </main>
+</body>
+</html>

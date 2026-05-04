@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <title>Dashboard - Secure Vault</title>
@@ -7,6 +8,33 @@
     function openFullscreen(url) {
       const win = window.open(url, "_blank");
       if (win) win.focus();
+    }
+
+    function showDashboardTab(tabName) {
+      if (!['files', 'storage', 'sharing', 'cloud'].includes(tabName)) {
+        tabName = 'files';
+      }
+      document.querySelectorAll('.dashboard-tab').forEach((tab) => {
+        tab.hidden = tab.dataset.tab !== tabName;
+      });
+      document.querySelectorAll('.segment-button').forEach((button) => {
+        button.classList.toggle('active', button.dataset.tabButton === tabName);
+      });
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', tabName);
+      history.replaceState(null, '', url.toString());
+    }
+
+    async function copyShareLink(button) {
+      const input = button.closest('.share-copy').querySelector('input');
+      try {
+        await navigator.clipboard.writeText(input.value);
+        button.textContent = 'Copied';
+        setTimeout(() => button.textContent = 'Copy', 1400);
+      } catch (error) {
+        input.select();
+        document.execCommand('copy');
+      }
     }
 
     function toggleSelectAll() {
@@ -23,7 +51,7 @@
       const deleteButton = document.getElementById('deleteSelected');
       const moveButton = document.getElementById('moveSelected');
       const selectAllCheckbox = document.getElementById('selectAll');
-      
+
       if (fileCheckboxes.length > 0) {
         deleteButton.disabled = false;
         deleteButton.textContent = `Delete Selected (${fileCheckboxes.length})`;
@@ -68,29 +96,29 @@
     function confirmMove() {
       const targetFolder = document.getElementById('targetFolder').value;
       const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
-      
+
       if (fileCheckboxes.length === 0) {
         alert('No files selected');
         return;
       }
-      
+
       // Create a single form with all files
       const form = document.createElement('form');
       form.method = 'POST';
       form.action = '/move_files_batch';
-      
+
       const currentFolderInput = document.createElement('input');
       currentFolderInput.type = 'hidden';
       currentFolderInput.name = 'current_folder';
       currentFolderInput.value = '{{ current_folder }}';
       form.appendChild(currentFolderInput);
-      
+
       const targetFolderInput = document.createElement('input');
       targetFolderInput.type = 'hidden';
       targetFolderInput.name = 'target_folder';
       targetFolderInput.value = targetFolder;
       form.appendChild(targetFolderInput);
-      
+
       // Add all selected files to the form
       fileCheckboxes.forEach(checkbox => {
         const fileInput = document.createElement('input');
@@ -99,7 +127,7 @@
         fileInput.value = checkbox.value;
         form.appendChild(fileInput);
       });
-      
+
       document.body.appendChild(form);
       form.submit();
     }
@@ -119,7 +147,7 @@
       const input = document.getElementById('searchBox');
       const filter = input.value.toLowerCase();
       const cards = document.querySelectorAll('.file-card');
-      
+
       cards.forEach(card => {
         const fileName = card.querySelector('.file-name').textContent.toLowerCase();
         if (fileName.includes(filter)) {
@@ -192,7 +220,7 @@
         canvas.height = size.height;
 
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = '#0f172a';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(image, 0, 0, size.width, size.height);
 
@@ -285,6 +313,11 @@
       const uploadForm = document.getElementById('uploadForm');
       const uploadButton = document.getElementById('uploadButton');
       const uploadStatus = document.getElementById('uploadStatus');
+      document.querySelectorAll('input[name="timezone_offset"]').forEach((input) => {
+        input.value = String(new Date().getTimezoneOffset());
+      });
+      const initialTab = new URLSearchParams(window.location.search).get('tab') || 'files';
+      showDashboardTab(initialTab);
 
       if (!uploadForm) return;
 
@@ -340,10 +373,10 @@
     body {
       font-family: "Segoe UI", Arial, sans-serif;
       background:
-        radial-gradient(circle at 8% 8%, rgba(255, 209, 102, 0.26), transparent 24%),
-        radial-gradient(circle at 92% 10%, rgba(94, 234, 212, 0.22), transparent 26%),
-        linear-gradient(135deg, #f7efe5 0%, #eef6f5 48%, #f8fafc 100%);
-      color: #1f2a44;
+        radial-gradient(circle at 8% 8%, rgba(56, 189, 248, 0.15), transparent 24%),
+        radial-gradient(circle at 92% 10%, rgba(139, 92, 246, 0.15), transparent 26%),
+        linear-gradient(135deg, #020617 0%, #0f172a 50%, #1e293b 100%);
+      color: #f8fafc;
       margin: 0;
       padding: 20px;
       min-height: 100vh;
@@ -352,16 +385,17 @@
     .container {
       max-width: 1180px;
       margin: 0 auto;
-      background: rgba(255, 255, 255, 0.86);
+      background: rgba(30, 41, 59, 0.85);
       padding: 28px;
       border-radius: 8px;
-      border: 1px solid rgba(31, 42, 68, 0.08);
-      box-shadow: 0 24px 70px rgba(31, 42, 68, 0.13);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
       backdrop-filter: blur(16px);
     }
 
-    h1, h2 {
-      color: #1f2a44;
+    h1,
+    h2 {
+      color: #f8fafc;
       margin-bottom: 20px;
       letter-spacing: 0;
     }
@@ -370,10 +404,10 @@
       min-height: 140px;
       padding: 32px;
       border-radius: 8px;
-      color: white;
+      color: #0f172a;
       background:
         linear-gradient(135deg, rgba(31, 42, 68, 0.96), rgba(40, 114, 113, 0.92)),
-        #1f2a44;
+        #f8fafc;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -389,7 +423,7 @@
       height: 118px;
       border-radius: 50%;
       border: 12px solid rgba(255, 255, 255, 0.76);
-      background: radial-gradient(circle, #ffd166 0 9px, #1f2a44 10px 19px, rgba(255,255,255,0.9) 20px);
+      background: radial-gradient(circle, #ffd166 0 9px, #f8fafc 10px 19px, rgba(255, 255, 255, 0.9) 20px);
       box-shadow: 0 20px 38px rgba(0, 0, 0, 0.22);
       flex: 0 0 auto;
       animation: vaultFloat 5s ease-in-out infinite;
@@ -413,8 +447,106 @@
       margin: 22px 0;
       padding: 22px;
       border-radius: 8px;
-      background: #fffaf4;
-      border: 1px solid rgba(231, 111, 81, 0.14);
+      background: #1e293b;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .flash-message {
+      margin: 16px 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #fff1ed;
+      border: 1px solid rgba(217, 95, 67, 0.24);
+      color: #9f3d28;
+      font-weight: 700;
+    }
+
+    .storage-panel {
+      margin: 22px 0;
+      padding: 18px;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+    }
+
+    .storage-panel h2 {
+      margin-bottom: 12px;
+    }
+
+    .segment-nav {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin: 22px 0;
+      padding: 8px;
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+    }
+
+    .segment-button {
+      background: transparent;
+      color: #f8fafc;
+      box-shadow: none;
+      border: 1px solid transparent;
+    }
+
+    .segment-button.active {
+      background: #38bdf8;
+      color: #0f172a;
+      border-color: #38bdf8;
+    }
+
+    .dashboard-tab[hidden] {
+      display: none;
+    }
+
+    .storage-meter {
+      width: 100%;
+      height: 12px;
+      background: #334155;
+      border-radius: 6px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+
+    .storage-meter-bar {
+      height: 100%;
+
+      width: {
+          {
+          storage_usage.pct
+        }
+      }
+
+      %;
+      background: #38bdf8;
+      border-radius: 6px;
+      transition: width 0.4s ease;
+    }
+
+    .storage-meter-bar.warning {
+      background: #f59e0b;
+    }
+
+    .storage-meter-bar.full {
+      background: #ef4444;
+    }
+
+    .storage-details {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      color: #94a3b8;
+      font-size: 14px;
+    }
+
+    .storage-details strong {
+      display: block;
+      color: #f8fafc;
+      font-size: 16px;
+      margin-bottom: 3px;
     }
 
     .upload-form {
@@ -425,19 +557,25 @@
       flex-wrap: wrap;
     }
 
-    input[type="file"], input[type="text"], select {
+    input[type="file"],
+    input[type="text"],
+    input[type="datetime-local"],
+    input[type="number"],
+    select {
       padding: 10px 12px;
-      background: #ffffff;
-      border: 1px solid #d8dee8;
+      background: #0f172a;
+      border: 1px solid #475569;
       border-radius: 8px;
-      color: #1f2a44;
+      color: #f8fafc;
       cursor: pointer;
       min-height: 40px;
     }
 
-    button, input[type="submit"], .browse {
-      background: #287271;
-      color: white;
+    button,
+    input[type="submit"],
+    .browse {
+      background: #38bdf8;
+      color: #0f172a;
       border: none;
       padding: 10px 14px;
       border-radius: 8px;
@@ -448,8 +586,10 @@
       box-shadow: 0 8px 18px rgba(40, 114, 113, 0.18);
     }
 
-    button:hover, input[type="submit"]:hover, .browse:hover {
-      background: #215f5e;
+    button:hover,
+    input[type="submit"]:hover,
+    .browse:hover {
+      background: #0284c7;
       transform: translateY(-1px);
     }
 
@@ -463,14 +603,14 @@
     .breadcrumb {
       margin-bottom: 20px;
       padding: 12px;
-      background: #ffffff;
-      border: 1px solid rgba(31, 42, 68, 0.08);
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 8px;
       font-size: 14px;
     }
 
     .breadcrumb a {
-      color: #287271;
+      color: #38bdf8;
       text-decoration: none;
       margin: 0 5px;
       font-weight: 700;
@@ -488,8 +628,8 @@
       gap: 10px;
       flex-wrap: wrap;
       padding: 16px;
-      background: #ffffff;
-      border: 1px solid rgba(31, 42, 68, 0.08);
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 8px;
     }
 
@@ -505,7 +645,7 @@
       align-items: center;
       margin-bottom: 20px;
       padding: 15px;
-      background: #eef6f5;
+      background: #334155;
       border: 1px solid rgba(40, 114, 113, 0.12);
       border-radius: 8px;
       flex-wrap: wrap;
@@ -529,9 +669,10 @@
       font-weight: 500;
     }
 
-    .delete-selected-btn, .move-selected-btn {
-      background: #d95f43;
-      color: white;
+    .delete-selected-btn,
+    .move-selected-btn {
+      background: #ef4444;
+      color: #0f172a;
       padding: 8px 16px;
       border: none;
       border-radius: 8px;
@@ -541,18 +682,19 @@
     }
 
     .move-selected-btn {
-      background: #f4a261;
+      background: #f59e0b;
     }
 
     .delete-selected-btn:hover:not(:disabled) {
-      background: #bf4e35;
+      background: #dc2626;
     }
 
     .move-selected-btn:hover:not(:disabled) {
-      background: #e18d4c;
+      background: #d97706;
     }
 
-    .delete-selected-btn:disabled, .move-selected-btn:disabled {
+    .delete-selected-btn:disabled,
+    .move-selected-btn:disabled {
       background: #ccc;
       cursor: not-allowed;
     }
@@ -576,14 +718,14 @@
     }
 
     .folder-card {
-      background: linear-gradient(145deg, #fff7e6, #ffe3a3);
-      border: 1px solid rgba(255, 209, 102, 0.68);
+      background: linear-gradient(145deg, #1e293b, #334155);
+      border: 1px solid rgba(56, 189, 248, 0.3);
       border-radius: 8px;
       padding: 20px;
       text-align: center;
       cursor: pointer;
       transition: transform 0.2s ease, box-shadow 0.2s ease;
-      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.08);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
     }
 
     .folder-card:hover {
@@ -597,11 +739,11 @@
     }
 
     .file-card {
-      background: #ffffff;
-      border: 1px solid rgba(31, 42, 68, 0.08);
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 8px;
       padding: 12px;
-      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.08);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -626,7 +768,7 @@
       width: 20px;
       height: 20px;
       cursor: pointer;
-      accent-color: #287271;
+      accent-color: #38bdf8;
     }
 
     .file-preview {
@@ -640,7 +782,7 @@
       border-radius: 8px;
       overflow: hidden;
       margin-top: 10px;
-      border: 1px solid rgba(31, 42, 68, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.05);
     }
 
     .file-preview img,
@@ -662,14 +804,25 @@
       font-size: 14px;
       word-break: break-all;
       text-align: center;
-      color: #1f2a44;
+      color: #f8fafc;
       max-width: 100%;
     }
 
     .file-meta {
       font-size: 12px;
-      color: #667085;
+      color: #94a3b8;
       margin-top: 5px;
+    }
+
+    .source-badge {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: #334155;
+      color: #38bdf8;
+      font-size: 12px;
+      font-weight: 800;
     }
 
     .file-actions {
@@ -681,8 +834,8 @@
     }
 
     .file-actions button {
-      background: #eef6f5;
-      color: #1f2a44;
+      background: #334155;
+      color: #f8fafc;
       padding: 5px 10px;
       border-radius: 8px;
       font-size: 13px;
@@ -692,6 +845,129 @@
 
     .file-actions button:hover {
       background: #d9eeee;
+    }
+
+    .share-form {
+      width: 100%;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(31, 42, 68, 0.08);
+      display: grid;
+      gap: 8px;
+    }
+
+    .share-details {
+      width: 100%;
+      margin-top: 12px;
+      border-top: 1px solid rgba(31, 42, 68, 0.08);
+      padding-top: 10px;
+    }
+
+    .share-details summary {
+      cursor: pointer;
+      list-style: none;
+      color: #f8fafc;
+      font-weight: 800;
+      padding: 9px 10px;
+      background: #334155;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    .share-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .share-form label {
+      display: grid;
+      gap: 4px;
+      color: #94a3b8;
+      font-size: 12px;
+      text-align: left;
+    }
+
+    .share-form input {
+      width: 100%;
+      min-height: 36px;
+      font-size: 13px;
+    }
+
+    .share-limits {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .share-form button {
+      background: #f8fafc;
+      box-shadow: none;
+    }
+
+    .share-list {
+      margin-top: 22px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .share-row {
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 14px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.06);
+    }
+
+    .share-row strong {
+      display: block;
+      margin-bottom: 4px;
+      word-break: break-word;
+    }
+
+    .share-row small {
+      color: #94a3b8;
+      line-height: 1.5;
+    }
+
+    .share-row .revoked {
+      color: #ef4444;
+      font-weight: 800;
+    }
+
+    .share-copy {
+      margin-top: 10px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .share-copy input {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+    }
+
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .analytics-card {
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 14px;
+      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.06);
+    }
+
+    .analytics-card strong {
+      display: block;
+      margin-bottom: 8px;
+      word-break: break-word;
     }
 
     .modal {
@@ -717,7 +993,7 @@
 
     .modal-content h3 {
       margin-bottom: 20px;
-      color: #1f2a44;
+      color: #f8fafc;
     }
 
     .modal-content select {
@@ -745,7 +1021,7 @@
     }
 
     .logout a:hover {
-      color: #bf4e35;
+      color: #dc2626;
     }
 
     .folder-create {
@@ -756,8 +1032,15 @@
     }
 
     @keyframes vaultFloat {
-      0%, 100% { transform: translateY(0) rotate(0deg); }
-      50% { transform: translateY(-8px) rotate(4deg); }
+
+      0%,
+      100% {
+        transform: translateY(0) rotate(0deg);
+      }
+
+      50% {
+        transform: translateY(-8px) rotate(4deg);
+      }
     }
 
     @media (max-width: 700px) {
@@ -767,6 +1050,10 @@
 
       .container {
         padding: 16px;
+      }
+
+      .segment-nav {
+        grid-template-columns: 1fr;
       }
 
       h1 {
@@ -794,10 +1081,16 @@
 
       input[type="file"],
       input[type="text"],
+      input[type="datetime-local"],
+      input[type="number"],
       select,
       .folder-create form button,
       .upload-form button {
         width: 100%;
+      }
+
+      .share-row {
+        grid-template-columns: 1fr;
       }
     }
   </style>
@@ -807,166 +1100,403 @@
   <div class="container">
     <h1>Welcome, {{ username }}!</h1>
 
-    <!-- Breadcrumb Navigation -->
-    {% if current_folder %}
-    <div class="breadcrumb">
-      <a href="{{ url_for('dashboard') }}">🏠 Home</a> / 
-      {% set parts = current_folder.split('/') %}
-      {% for i in range(parts|length) %}
+    {% with messages = get_flashed_messages() %}
+    {% if messages %}
+    {% for message in messages %}
+    <div class="flash-message">{{ message }}</div>
+    {% endfor %}
+    {% endif %}
+    {% endwith %}
+
+    <div class="segment-nav" aria-label="Dashboard sections" style="grid-template-columns: repeat(4, 1fr);">
+      <button class="segment-button active" data-tab-button="files" type="button"
+        onclick="showDashboardTab('files')">Files</button>
+      <button class="segment-button" data-tab-button="storage" type="button"
+        onclick="showDashboardTab('storage')">Storage</button>
+      <button class="segment-button" data-tab-button="sharing" type="button"
+        onclick="showDashboardTab('sharing')">Sharing</button>
+      <button class="segment-button" data-tab-button="cloud" type="button" onclick="showDashboardTab('cloud')">Cloud
+        ☁️</button>
+    </div>
+
+    <section class="dashboard-tab" data-tab="files">
+      <!-- Breadcrumb Navigation -->
+      {% if current_folder %}
+      <div class="breadcrumb">
+        <a href="{{ url_for('dashboard') }}">🏠 Home</a> /
+        {% set parts = current_folder.split('/') %}
+        {% for i in range(parts|length) %}
         {% set path = '/'.join(parts[:i+1]) %}
         <a href="{{ url_for('dashboard', folder=path) }}">{{ parts[i] }}</a>
-        {% if i < parts|length - 1 %} / {% endif %}
-      {% endfor %}
-    </div>
-    {% endif %}
+        {% if i < parts|length - 1 %} / {% endif %} {% endfor %} </div>
+          {% endif %}
 
-    <!-- Upload & Create Folder Section -->
-    <div class="upload-section">
-      <h2>Upload New File</h2>
-      <form id="uploadForm" class="upload-form" action="{{ url_for('dashboard', folder=current_folder) }}" method="post" enctype="multipart/form-data">
-        <input class="browse" type="file" name="files" multiple required>
-        <button id="uploadButton" type="submit">Upload</button>
-      </form>
-      <p id="uploadStatus" style="min-height: 18px; color: #667085; font-size: 13px;"></p>
-      
-      <div class="folder-create">
-        <form action="{{ url_for('dashboard', folder=current_folder) }}" method="post" style="display: flex; gap: 10px;">
-          <input type="text" name="folder_name" placeholder="New folder name" required>
-          <button type="submit" name="create_folder" value="1">Create Folder</button>
-        </form>
-      </div>
-    </div>
+          <!-- Upload & Create Folder Section -->
+          <div class="upload-section">
+            <h2>Upload New File</h2>
+            <form id="uploadForm" class="upload-form" action="{{ url_for('dashboard', folder=current_folder) }}"
+              method="post" enctype="multipart/form-data">
+              <input class="browse" type="file" name="files" multiple required>
+              <button id="uploadButton" type="submit">Upload</button>
+            </form>
+            <p id="uploadStatus" style="min-height: 18px; color: #94a3b8; font-size: 13px;"></p>
 
-    <hr>
-
-    <!-- Toolbar with Search and Sort -->
-    <div class="toolbar">
-      <div class="search-sort">
-        <input type="text" id="searchBox" placeholder="🔍 Search files..." onkeyup="filterFiles()" 
-               style="width: 250px;">
-        <select id="sortSelect" onchange="sortFiles()">
-          <option value="name" {% if sort_by == 'name' %}selected{% endif %}>Sort by Name</option>
-          <option value="date" {% if sort_by == 'date' %}selected{% endif %}>Sort by Date</option>
-          <option value="size" {% if sort_by == 'size' %}selected{% endif %}>Sort by Size</option>
-          <option value="type" {% if sort_by == 'type' %}selected{% endif %}>Sort by Type</option>
-        </select>
-      </div>
-      <div style="color: #666; font-size: 14px;">
-        {{ file_count }} files • {{ total_size }}
-      </div>
-    </div>
-
-    <!-- Files Section -->
-    <div class="files-section">
-      <h2>Your Files</h2>
-
-      {% if files or folders %}
-      <!-- Multi-Select Controls -->
-      <div class="select-controls">
-        <div class="select-all-container">
-          <input type="checkbox" id="selectAll" onchange="toggleSelectAll()">
-          <label for="selectAll">Select All</label>
-        </div>
-        <div style="display: flex; gap: 10px;">
-          <button id="moveSelected" class="move-selected-btn" onclick="moveSelected()" disabled>
-            Move Selected
-          </button>
-          <button id="deleteSelected" class="delete-selected-btn" onclick="deleteSelected()" disabled>
-            Delete Selected
-          </button>
-        </div>
-      </div>
-
-      <!-- Hidden form for multi-delete -->
-      <form id="multiDeleteForm" action="/delete_multiple" method="post" style="display: none;">
-        <input type="hidden" name="current_folder" value="{{ current_folder }}">
-      </form>
-
-      <div class="file-grid">
-        <!-- Folders -->
-        {% for folder in folders %}
-        <div class="folder-card" onclick="window.location.href='{{ url_for('dashboard', folder=(current_folder + '/' + folder) if current_folder else folder) }}'">
-          <div class="folder-icon">📁</div>
-          <div class="file-name">{{ folder }}</div>
-          <form action="{{ url_for('delete_folder', foldername=folder) }}" method="post" onclick="event.stopPropagation();" style="margin-top: 10px;">
-            <input type="hidden" name="current_folder" value="{{ current_folder }}">
-            <button type="submit" style="background: #d32f2f;" onclick="return confirm('Delete this folder and all its contents?')">Delete Folder</button>
-          </form>
-        </div>
-        {% endfor %}
-
-        <!-- Files -->
-        {% for file in files %}
-        <div class="file-card">
-          <div class="file-checkbox-container">
-            <input type="checkbox" class="file-checkbox" name="selected_files" value="{{ file.hashed }}" 
-                   onchange="updateDeleteButton()" 
-                   form="multiDeleteForm">
+            <div class="folder-create">
+              <form action="{{ url_for('dashboard', folder=current_folder) }}" method="post"
+                style="display: flex; gap: 10px;">
+                <input type="text" name="folder_name" placeholder="New folder name" required>
+                <button type="submit" name="create_folder" value="1">Create Folder</button>
+              </form>
+            </div>
           </div>
 
-          <div class="file-preview">
-            {% if file.hashed.endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')) %}
-            <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
-                 data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
-                 alt="{{ file.original }}"
-                 onload="previewLoaded(this)"
-                 onerror="retryPreview(this)">
-            <div class="preview-pending" style="display:none; text-align:center; color:#667085; align-items:center; justify-content:center; height:100%; flex-direction:column;">
-              <p style="font-size: 40px;">Image</p>
-              <p style="font-size:12px;">Generating preview...</p>
+          <hr>
+
+          <!-- Toolbar with Search and Sort -->
+          <div class="toolbar">
+            <div class="search-sort">
+              <input type="text" id="searchBox" placeholder="🔍 Search files..." onkeyup="filterFiles()"
+                style="width: 250px;">
+              <select id="sortSelect" onchange="sortFiles()">
+                <option value="name" {% if sort_by=='name' %}selected{% endif %}>Sort by Name</option>
+                <option value="date" {% if sort_by=='date' %}selected{% endif %}>Sort by Date</option>
+                <option value="size" {% if sort_by=='size' %}selected{% endif %}>Sort by Size</option>
+                <option value="type" {% if sort_by=='type' %}selected{% endif %}>Sort by Type</option>
+              </select>
             </div>
-            
-            {% elif file.hashed.endswith(('.mp4', '.webm', '.mov', '.mkv', '.avi')) %}
-            <!-- Show image strip instead of video -->
-            <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}" 
-                data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
-                alt="{{ file.original }}" 
-                style="width: 100%; height: 100%; object-fit: contain;"
-                onload="previewLoaded(this)"
-                onerror="retryPreview(this)">
-            <div class="preview-pending" style="display:none; text-align:center; color:#667085; align-items:center; justify-content:center; height:100%; flex-direction:column;">
-              <p style="font-size: 48px;">🎬</p>
-              <p style="font-size:12px;">Generating preview...</p>
+            <div style="color: #666; font-size: 14px;">
+              {{ file_count }} files • {{ total_size }}
             </div>
-            
-            {% elif file.hashed.endswith(('.mp3', '.wav', '.ogg')) %}
-            <audio controls preload="none">
-              <source src="{{ url_for('view_file', filetype='decrypted', filename=file.hashed) }}">
-            </audio>
-            
+          </div>
+
+          <!-- Files Section -->
+          <div class="files-section">
+            <h2>Your Files</h2>
+
+            {% if files or folders %}
+            <!-- Multi-Select Controls -->
+            <div class="select-controls">
+              <div class="select-all-container">
+                <input type="checkbox" id="selectAll" onchange="toggleSelectAll()">
+                <label for="selectAll">Select All</label>
+              </div>
+              <div style="display: flex; gap: 10px;">
+                <button id="moveSelected" class="move-selected-btn" onclick="moveSelected()" disabled>
+                  Move Selected
+                </button>
+                <button id="deleteSelected" class="delete-selected-btn" onclick="deleteSelected()" disabled>
+                  Delete Selected
+                </button>
+              </div>
+            </div>
+
+            <!-- Hidden form for multi-delete -->
+            <form id="multiDeleteForm" action="/delete_multiple" method="post" style="display: none;">
+              <input type="hidden" name="current_folder" value="{{ current_folder }}">
+            </form>
+
+            <div class="file-grid">
+              <!-- Folders -->
+              {% for folder in folders %}
+              <div class="folder-card"
+                onclick="window.location.href='{{ url_for('dashboard', folder=(current_folder + '/' + folder) if current_folder else folder) }}'">
+                <div class="folder-icon">📁</div>
+                <div class="file-name">{{ folder }}</div>
+                <form action="{{ url_for('delete_folder', foldername=folder) }}" method="post"
+                  onclick="event.stopPropagation();" style="margin-top: 10px;">
+                  <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                  <button type="submit" style="background: #d32f2f;"
+                    onclick="return confirm('Delete this folder and all its contents?')">Delete Folder</button>
+                </form>
+              </div>
+              {% endfor %}
+
+              <!-- Files -->
+              {% for file in files %}
+              <div class="file-card">
+                <div class="file-checkbox-container">
+                  <input type="checkbox" class="file-checkbox" name="selected_files" value="{{ file.hashed }}"
+                    onchange="updateDeleteButton()" form="multiDeleteForm">
+                </div>
+
+                <div class="file-preview">
+                  {% if file.hashed.endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')) %}
+                  <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
+                    data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}" alt="{{ file.original }}"
+                    onload="previewLoaded(this)" onerror="retryPreview(this)">
+                  <div class="preview-pending"
+                    style="display:none; text-align:center; color:#94a3b8; align-items:center; justify-content:center; height:100%; flex-direction:column;">
+                    <p style="font-size: 40px;">Image</p>
+                    <p style="font-size:12px;">Generating preview...</p>
+                  </div>
+
+                  {% elif file.hashed.endswith(('.mp4', '.webm', '.mov', '.mkv', '.avi')) %}
+                  <!-- Show image strip instead of video -->
+                  <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
+                    data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}" alt="{{ file.original }}"
+                    style="width: 100%; height: 100%; object-fit: contain;" onload="previewLoaded(this)"
+                    onerror="retryPreview(this)">
+                  <div class="preview-pending"
+                    style="display:none; text-align:center; color:#94a3b8; align-items:center; justify-content:center; height:100%; flex-direction:column;">
+                    <p style="font-size: 48px;">🎬</p>
+                    <p style="font-size:12px;">Generating preview...</p>
+                  </div>
+
+                  {% elif file.hashed.endswith(('.mp3', '.wav', '.ogg')) %}
+                  <audio controls preload="none">
+                    <source src="{{ url_for('view_file', filetype='decrypted', filename=file.hashed) }}">
+                  </audio>
+
+                  {% else %}
+                  <div style="text-align:center; color:#999; padding:20px;">
+                    <p>📄</p>
+                    <p>{{ file.original.split('.')[-1].upper() }}</p>
+                  </div>
+                  {% endif %}
+                </div>
+
+                <p class="file-name">{{ file.original }}</p>
+                <p class="file-meta">{{ file.size_formatted }}</p>
+                <span class="source-badge">{{ file.source|capitalize }}</span>
+
+                <div class="file-actions">
+                  <form action="{{ url_for('download_file', filetype='decrypted', filename=file.hashed) }}"
+                    method="get">
+                    <input type="hidden" name="folder" value="{{ current_folder }}">
+                    <button type="submit">Download</button>
+                  </form>
+                  <form
+                    action="{{ url_for('delete_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}"
+                    method="post">
+                    <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                    <button type="submit">Delete</button>
+                  </form>
+                  <button
+                    onclick="openFullscreen('{{ url_for('view_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}')">
+                    Fullscreen
+                  </button>
+                </div>
+
+                <details class="share-details">
+                  <summary>{% if file.share %}Shared{% else %}Share{% endif %}</summary>
+                  {% if file.share %}
+                  <div class="share-form">
+                    <label>
+                      Share Link
+                      <div class="share-copy">
+                        <input type="text" value="{{ file.share.share_url }}" readonly>
+                        <button type="button" onclick="copyShareLink(this)">Copy</button>
+                      </div>
+                    </label>
+                    <small style="color:#94a3b8; line-height:1.5;">
+                      Visits {{ file.share.view_count }}{% if file.share.max_views %}/{{ file.share.max_views }}{% endif
+                      %}
+                      &bull; Downloads {{ file.share.download_count }}
+                      {% if file.share.expires_at %}&bull; Expires {{ file.share.expires_at }}{% endif %}
+                    </small>
+                    <form action="{{ url_for('revoke_file_share', token=file.share.token) }}" method="post">
+                      <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                      <button type="submit" style="background:#ef4444;">Revoke Share</button>
+                    </form>
+                  </div>
+                  {% else %}
+                  <form class="share-form" action="{{ url_for('create_file_share', filename=file.hashed) }}"
+                    method="post">
+                    <input type="hidden" name="folder" value="{{ current_folder }}">
+                    <input type="hidden" name="timezone_offset" value="0">
+                    <label>
+                      Expires
+                      <input type="datetime-local" name="expires_at">
+                    </label>
+                    <div class="share-limits">
+                      <label>
+                        Visits
+                        <input type="number" name="max_visits" min="1" placeholder="Any">
+                      </label>
+                    </div>
+                    <button type="submit">Create Share Link</button>
+                  </form>
+                  {% endif %}
+                </details>
+              </div>
+              {% endfor %}
+            </div>
             {% else %}
-            <div style="text-align:center; color:#999; padding:20px;">
-              <p>📄</p>
-              <p>{{ file.original.split('.')[-1].upper() }}</p>
-            </div>  
+            <p style="text-align:center;">No files or folders yet.</p>
             {% endif %}
           </div>
+    </section>
 
-          <p class="file-name">{{ file.original }}</p>
-          <p class="file-meta">{{ file.size_formatted }}</p>
+    <section class="dashboard-tab" data-tab="storage" hidden>
+      <section class="storage-panel">
+        <h2>Storage Usage</h2>
+        <p style="color:#94a3b8; margin-bottom: 12px;">Shows encrypted files counted from local storage and B2 objects
+          visible under your user prefix when cloud storage is connected.</p>
+        <div class="storage-meter">
+          <div class="storage-meter-bar {{ storage_usage.status }}"></div>
+        </div>
+        <div class="storage-details">
+          <div><strong>{{ storage_usage.used }}</strong>Used</div>
+          <div><strong>{{ storage_usage.remaining }}</strong>Remaining</div>
+          <div><strong>{{ storage_usage.limit }}</strong>Limit</div>
+          <div><strong>{{ storage_usage.file_count }}</strong>Total files</div>
+        </div>
+      </section>
 
-          <div class="file-actions">
-            <form action="{{ url_for('download_file', filetype='decrypted', filename=file.hashed) }}" method="get">
-              <input type="hidden" name="folder" value="{{ current_folder }}">
-              <button type="submit">Download</button>
-            </form>
-            <form action="{{ url_for('delete_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}" method="post">
+      {% if egress_usage %}
+      <section class="storage-panel">
+        <h2>Bucket Egress Today</h2>
+        <p style="color:#94a3b8; margin-bottom: 12px;">Observed by this app when encrypted files are fetched from the
+          bucket for previews, shared views, or downloads. Cached local reads do not add egress.</p>
+        <div class="storage-meter">
+          <div class="storage-meter-bar {{ egress_usage.status }}" style="width: {{ egress_usage.pct }}%;"></div>
+        </div>
+        <div class="storage-details">
+          <div><strong>{{ egress_usage.used }}</strong>Used</div>
+          <div><strong>{{ egress_usage.remaining }}</strong>Remaining</div>
+          <div><strong>{{ egress_usage.limit }}</strong>Daily limit</div>
+          <div><strong>{{ egress_usage.pct }}%</strong>Used today</div>
+        </div>
+      </section>
+      {% else %}
+      <section class="storage-panel">
+        <h2>Bucket Egress Today</h2>
+        <p style="color:#94a3b8;">Cloud bucket storage is not connected, so there is no bucket egress to track.</p>
+      </section>
+      {% endif %}
+    </section>
+
+    <section class="dashboard-tab" data-tab="sharing" hidden>
+      <section class="storage-panel">
+        <h2>Shared Files</h2>
+        {% if share_links %}
+        <div class="analytics-grid">
+          {% for share in share_links %}
+          <div class="analytics-card">
+            <strong>{{ share.original_name }}</strong>
+            <small style="color:#94a3b8; line-height:1.5;">
+              Visits {{ share.view_count }}{% if share.max_views %}/{{ share.max_views }}{% endif %}
+              &bull; Downloads {{ share.download_count }}
+              {% if share.expires_at %}&bull; Expires {{ share.expires_at }}{% endif %}
+            </small>
+            <div class="share-copy">
+              <input type="text" value="{{ share.share_url }}" readonly>
+              <button type="button" onclick="copyShareLink(this)">Copy</button>
+            </div>
+            <form action="{{ url_for('revoke_file_share', token=share.token) }}" method="post"
+              style="margin-top: 10px;">
               <input type="hidden" name="current_folder" value="{{ current_folder }}">
-              <button type="submit">Delete</button>
+              <button type="submit" style="background:#ef4444;">Revoke Share</button>
             </form>
-            <button onclick="openFullscreen('{{ url_for('view_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}')">
-              Fullscreen
-            </button>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p style="color:#94a3b8;">No active shared files yet. Open a file card in the Files tab and expand Share to
+          create one.</p>
+        {% endif %}
+      </section>
+    </section>
+
+
+    <section class="dashboard-tab" data-tab="cloud" hidden>
+      <section class="storage-panel">
+        <h2>Cloud Storage Sync</h2>
+        <p style="color:#94a3b8; margin-bottom: 20px;">Manage files synced to the Backblaze B2 bucket.</p>
+
+        {% if cloud_status and cloud_status.b2_connected %}
+        <div class="analytics-grid" style="margin-bottom: 24px;">
+          <div class="analytics-card" style="text-align: center;">
+            <div style="font-size: 32px; font-weight: bold; color: #38bdf8;">{{ cloud_status.synced_count }}</div>
+            <div style="color: #94a3b8;">Synced Files</div>
+          </div>
+          <div class="analytics-card" style="text-align: center;">
+            <div style="font-size: 32px; font-weight: bold; color: #f59e0b;">{{ cloud_status.local_only_count }}</div>
+            <div style="color: #94a3b8;">Local Only</div>
+          </div>
+          <div class="analytics-card" style="text-align: center;">
+            <div style="font-size: 32px; font-weight: bold; color: #ef4444;">{{ cloud_status.cloud_only_count }}</div>
+            <div style="color: #94a3b8;">Cloud Only</div>
           </div>
         </div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <p style="text-align:center;">No files or folders yet.</p>
-      {% endif %}
-    </div>
 
-    <hr>
+        <form action="/cloud/sync" method="post" style="margin-bottom: 30px;">
+          <button type="submit" style="width: 100%; padding: 14px; font-size: 16px;">Sync All Files to Cloud ☁️</button>
+        </form>
+
+        {% if cloud_status.files %}
+        <div style="overflow-x: auto;">
+          <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
+            <thead>
+              <tr style="border-bottom: 1px solid rgba(255,255,255,0.1); color: #94a3b8;">
+                <th style="padding: 12px; text-align: left;">File Name</th>
+                <th style="padding: 12px; text-align: left;">Folder</th>
+                <th style="padding: 12px; text-align: left;">Size</th>
+                <th style="padding: 12px; text-align: left;">Status</th>
+                <th style="padding: 12px; text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for f in cloud_status.files %}
+              <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
+                <td style="padding: 12px;">{{ f.original_name }}</td>
+                <td style="padding: 12px; color: #94a3b8;">{{ f.folder or 'Root' }}</td>
+                <td style="padding: 12px; color: #94a3b8;">{{ f.size_formatted }}</td>
+                <td style="padding: 12px;">
+                  {% if f.status == 'synced' %}
+                  <span
+                    style="background: rgba(56, 189, 248, 0.2); color: #38bdf8; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">Synced</span>
+                  {% elif f.status == 'local_only' %}
+                  <span
+                    style="background: rgba(245, 158, 11, 0.2); color: #f59e0b; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">Local
+                    Only</span>
+                  {% elif f.status == 'cloud_only' %}
+                  <span
+                    style="background: rgba(239, 68, 68, 0.2); color: #ef4444; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">Cloud
+                    Only</span>
+                  {% endif %}
+                </td>
+                <td style="padding: 12px; text-align: center; display: flex; justify-content: center; gap: 8px;">
+                  {% if f.status == 'local_only' %}
+                  <form action="/cloud/push" method="post" style="display:inline;">
+                    <input type="hidden" name="rel_key" value="{{ f.key }}">
+                    <button type="submit" style="padding: 6px 10px; font-size: 12px; background: #38bdf8;">Push</button>
+                  </form>
+                  {% endif %}
+                  {% if f.status == 'cloud_only' %}
+                  <form action="/cloud/pull" method="post" style="display:inline;">
+                    <input type="hidden" name="rel_key" value="{{ f.key }}">
+                    <button type="submit"
+                      style="padding: 6px 10px; font-size: 12px; background: #10b981; color: white;">Pull</button>
+                  </form>
+                  {% endif %}
+                  {% if f.status == 'synced' or f.status == 'cloud_only' %}
+                  <form action="/cloud/delete_cloud" method="post" style="display:inline;"
+                    onsubmit="return confirm('Delete from cloud? Local copy will remain.');">
+                    <input type="hidden" name="rel_key" value="{{ f.key }}">
+                    <button type="submit"
+                      style="padding: 6px 10px; font-size: 12px; background: #ef4444; color: white;">Delete from
+                      Cloud</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p style="text-align:center; color:#94a3b8; padding: 40px;">No files found in storage.</p>
+        {% endif %}
+        {% else %}
+        <div
+          style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); padding: 20px; border-radius: 8px; text-align: center; color: #f8fafc;">
+          <h3 style="color: #ef4444; margin-bottom: 10px;">Cloud Storage Not Connected</h3>
+          <p>Backblaze B2 credentials are missing or invalid in your .env configuration.</p>
+        </div>
+        {% endif %}
+      </section>
+    </section>
 
     <!-- Logout -->
     <div class="logout">
@@ -991,4 +1521,5 @@
     </div>
   </div>
 </body>
+
 </html>

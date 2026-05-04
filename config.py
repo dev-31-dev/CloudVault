@@ -10,6 +10,19 @@ load_dotenv()
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "change-me")
 
+def parse_size_env(name, default):
+    raw_value = os.environ.get(name)
+    if not raw_value:
+        return default
+    try:
+        return int(raw_value)
+    except ValueError:
+        print(f"Invalid {name} value {raw_value!r}; using default.")
+        return default
+
+USER_STORAGE_LIMIT_BYTES = parse_size_env("USER_STORAGE_LIMIT_BYTES", 1024 * 1024 * 1024)
+TOTAL_STORAGE_LIMIT_BYTES = parse_size_env("TOTAL_STORAGE_LIMIT_BYTES", 10 * 1024 * 1024 * 1024)
+
 app_dir = os.path.dirname(os.path.abspath(__file__))
 
 data_dir = os.environ.get("DATA_DIR")
@@ -22,7 +35,7 @@ app = Flask(__name__, template_folder=template_dir, static_folder=static_dir)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
 
 users_dir = os.path.join(data_dir, "users")
-json_dir = os.path.join(data_dir, "users.json")
+db_path = os.path.join(data_dir, "vault.db")
 os.makedirs(users_dir, exist_ok=True)
 
 cache_dir = os.path.join(data_dir, "cache")

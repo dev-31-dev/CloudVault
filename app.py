@@ -3,12 +3,30 @@ import shutil
 import re
 import hashlib
 import threading
-from flask import render_template, url_for, redirect, request, session, make_response
+import secrets
+import base64
+from flask import render_template, url_for, redirect, request, session, make_response, flash
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from config import app, users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME, ADMIN_USER, ADMIN_PASSWORD
+from db import (
+    create_share_link,
+    delete_files_in_folder,
+    delete_user as db_delete_user,
+    get_file,
+    get_file_by_id,
+    get_share_link,
+    increment_share_counter,
+    init_db,
+    list_share_links,
+    record_share_event,
+    record_transfer_event,
+    revoke_share_link,
+)
 from utils import *
-from utils import sync_local_to_b2, get_bucket_usage
+from utils import sync_local_to_b2, get_bucket_usage, get_user_sync_status, sync_user_to_b2, push_single_file_to_b2, pull_single_file_from_b2, delete_single_file_from_b2
+
+init_db()
 
 def is_admin():
     return session.get("username") == ADMIN_USER
@@ -44,6 +62,106 @@ def save_client_preview(index, hashed_name):
             except Exception:
                 pass
 
+def parse_optional_positive_int(value):
+    if value is None or str(value).strip() == "":
+        return None
+    parsed = int(value)
+    return parsed if parsed > 0 else None
+
+def get_encrypted_file_bytes(file_row):
+    enc_bytes = None
+    source = None
+    enc_path = file_row["encrypted_path"]
+
+    if enc_path and os.path.exists(enc_path):
+        with open(enc_path, "rb") as f:
+            enc_bytes = f.read()
+        source = "local"
+    elif s3_client and file_row["b2_key"]:
+        enc_bytes = b2_download_bytes(file_row["b2_key"])
+        source = "bucket" if enc_bytes else None
+        if enc_bytes and enc_path:
+            os.makedirs(os.path.dirname(enc_path), exist_ok=True)
+            with open(enc_path, "wb") as f:
+                f.write(enc_bytes)
+
+    return enc_bytes, source
+
+def get_mime_type(original_name):
+    ext = get_file_extension(original_name).lower()
+    mime_types = {
+        '.mp4': 'video/mp4',
+        '.webm': 'video/webm',
+        '.mov': 'video/quicktime',
+        '.avi': 'video/x-msvideo',
+        '.mkv': 'video/x-matroska',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.gif': 'image/gif',
+        '.mp3': 'audio/mpeg',
+        '.wav': 'audio/wav',
+        '.ogg': 'audio/ogg',
+    }
+    return mime_types.get(ext, 'application/octet-stream')
+
+def validate_share_access(token, secret, counter_name):
+    share = get_share_link(token)
+    if not share or share["revoked"]:
+        return None, None, "Share link not found or revoked", 404
+    if share_is_expired(share["expires_at"]):
+        return None, None, "Share link expired", 410
+    if counter_name == "view_count" and share["max_views"] is not None and share["view_count"] >= share["max_views"]:
+        return None, None, "Share link visit limit reached", 410
+    if not secret:
+        return None, None, "Missing share key", 403
+
+    file_row = get_file_by_id(share["file_id"])
+    if not file_row:
+        return None, None, "Shared file not found", 404
+
+    try:
+        file_key = decrypt_file_key_for_share(share["encrypted_share_key"], token, secret)
+    except Exception:
+        return None, None, "Invalid share key", 403
+
+    return share, (file_row, file_key), None, None
+
+def make_shared_file_response(file_row, file_key, as_attachment=False):
+    enc_bytes, source = get_encrypted_file_bytes(file_row)
+    if enc_bytes is None:
+        return "File not found", 404, source, 0
+
+    try:
+        decrypted = decrypt_bytes(enc_bytes, file_key)
+    except Exception as e:
+        print(f"Shared decrypt failed for {file_row['stored_name']}: {e}")
+        return "Error decrypting file", 500, source, len(enc_bytes)
+
+    original_name = file_row["original_name"]
+    mime = get_mime_type(original_name)
+    rv = make_response(decrypted)
+    rv.headers['Content-Type'] = 'application/octet-stream' if as_attachment else mime
+    rv.headers['Content-Length'] = str(len(decrypted))
+    if as_attachment:
+        rv.headers['Content-Disposition'] = f'attachment; filename="{original_name}"'
+    else:
+        rv.headers['Accept-Ranges'] = 'bytes'
+    return rv, 200, source, len(enc_bytes)
+
+def load_shared_file_payload(file_row, file_key):
+    enc_bytes, source = get_encrypted_file_bytes(file_row)
+    if enc_bytes is None:
+        return None, None, source, 0, "File not found", 404
+
+    try:
+        decrypted = decrypt_bytes(enc_bytes, file_key)
+    except Exception as e:
+        print(f"Shared decrypt failed for {file_row['stored_name']}: {e}")
+        return None, None, source, len(enc_bytes), "Error decrypting file", 500
+
+    return decrypted, get_mime_type(file_row["original_name"]), source, len(enc_bytes), None, None
+
 @app.route("/admin/panel",methods=['GET'])
 def admin_panel():
     if not is_admin():
@@ -51,7 +169,11 @@ def admin_panel():
     users = load_users()
     active_user = session.get("username", None)
     bucket_usage = get_bucket_usage()
-    return render_template("admin_panel.html", users=users, active_user=active_user, bucket_usage=bucket_usage)
+    storage_usage = get_all_users_storage_usage(users)
+    egress_usage = get_egress_usage() if s3_client else None
+    return render_template("admin_panel.html", users=users, active_user=active_user,
+                           bucket_usage=bucket_usage, storage_usage=storage_usage,
+                           egress_usage=egress_usage)
 
 @app.route("/admin/shutdown",methods=['POST'])
 def admin_shutdown():
@@ -79,6 +201,7 @@ def admin_remove_user():
     if username in users:
         users.pop(username)
         save_users(users)
+        db_delete_user(username)
         if supabase is not None:
             try:
                 supabase.table('users').delete().eq('username', username).execute()
@@ -118,6 +241,7 @@ def register_user():
         hashed_pw = generate_password_hash(password)
         users[username]={"password": hashed_pw}
         save_users(users)
+        ensure_user_e2ee_keys(username, password)
         
         if supabase is not None:
             try:
@@ -157,7 +281,7 @@ def login_user():
             os.makedirs(enc_dir,exist_ok=True)
             os.makedirs(dec_dir,exist_ok=True)
             verify_and_cleanup_on_login(username, key, users_dir)
-            migrate_existing_files(username)
+            ensure_user_e2ee_keys(username, password)
             return redirect(url_for('dashboard'))
         else:
             return render_template('login.html',error="Invalid username or password")
@@ -195,9 +319,15 @@ def dashboard():
             return redirect(url_for('dashboard', folder=current_folder))
         
         files=request.files.getlist('files')
-        mapping = load_file_mapping(username)
-        key = derive_key(username, session.get('password', ''))
-        
+        storage_usage = get_user_storage_usage(username)
+        upload_delta = get_upload_storage_delta(username, files, current_folder)
+        if storage_usage['used_bytes'] + upload_delta > storage_usage['limit_bytes']:
+            flash(
+                f"Upload blocked: this would exceed your {storage_usage['limit']} storage limit. "
+                f"You have {storage_usage['remaining']} remaining."
+            )
+            return redirect(url_for('dashboard', folder=current_folder))
+
         for index, file in enumerate(files):
             if file and file.filename:
                 file_hash = get_file_hash(username, file.filename)
@@ -207,9 +337,11 @@ def dashboard():
                 dec_filepath = os.path.join(dec_dir, hashed_name)
                 file.save(dec_filepath)
                 enc_filepath = os.path.join(enc_dir, hashed_name + '.e')
-                encrypt_file(dec_filepath, key, enc_filepath)
+                file_key = get_random_bytes(32)
+                encrypt_file(dec_filepath, file_key, enc_filepath)
                 os.remove(dec_filepath)
-               
+
+                b2_key = None
                 if s3_client:
                     b2_key = f"{username}/encrypted"
                     if current_folder:
@@ -222,16 +354,12 @@ def dashboard():
                         print(f"B2 upload failed for {file.filename}: {e}")
                         
 
-                folder_key = hashed_name
-                if current_folder:
-                    folder_key = os.path.join(current_folder,hashed_name).replace('\\','/')
-                mapping[folder_key] = file.filename
+                save_e2ee_file_record(username, hashed_name, file.filename, current_folder,
+                                      enc_filepath, b2_key, file_key)
                 save_client_preview(index, hashed_name)
                 
-        save_file_mapping(username,mapping)
         return redirect(url_for('dashboard', folder=current_folder))
     
-    mapping = load_file_mapping(username)
     files_info = get_file_info_from_encrypted(username, enc_dir)
     folders = set()
     if s3_client:
@@ -257,9 +385,36 @@ def dashboard():
         file['size_formatted'] = format_file_size(file['size'])
 
     file_count, total_size = get_folder_stats(username, enc_dir)
+    storage_usage = get_user_storage_usage(username)
+    egress_usage = get_egress_usage(username) if s3_client else None
+    shares_by_file = {}
+    for share in list_share_links(username):
+        share_data = dict(share)
+        if share_data.get("url_secret"):
+            share_data["share_url"] = url_for(
+                'shared_file',
+                token=share_data["token"],
+                key=share_data["url_secret"],
+                _external=True,
+            )
+        else:
+            share_data["share_url"] = ""
+        key = (share_data["folder"] or "", share_data["stored_name"])
+        shares_by_file.setdefault(key, []).append(share_data)
+
+    for file in files_info:
+        file_shares = shares_by_file.get((current_folder or "", file["hashed"]), [])
+        file["share"] = next((share for share in file_shares if not share["revoked"]), None)
+
+    active_share_links = [share for shares in shares_by_file.values() for share in shares if not share["revoked"]]
+
+    cloud_status = get_user_sync_status(username)
+
     return render_template('dashboard.html', username=username, files=files_info, folders=folders,
                           current_folder=current_folder,
-                          sort_by=sort_by, file_count=file_count, total_size=total_size)
+                          sort_by=sort_by, file_count=file_count, total_size=total_size,
+                          storage_usage=storage_usage, egress_usage=egress_usage,
+                          share_links=active_share_links, cloud_status=cloud_status)
 
 
 @app.route('/move_file/<filename>', methods=['POST'])
@@ -272,6 +427,114 @@ def move_file(filename):
     
     move_files_helper(session['username'], [filename], current_folder, target_folder)
     return redirect(url_for('dashboard', folder=current_folder))
+
+@app.route('/share/create/<filename>', methods=['POST'])
+def create_file_share(filename):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+
+    username = session['username']
+    folder = request.form.get('folder', '')
+    file_row = get_file(username, filename, folder)
+    if not file_row:
+        flash("Could not create share link: file metadata was not found.")
+        return redirect(url_for('dashboard', folder=folder))
+
+    try:
+        expires_at = parse_share_expiry(
+            request.form.get('expires_at', '').strip(),
+            request.form.get('timezone_offset'),
+        )
+        if expires_at and share_is_expired(expires_at):
+            flash("Choose a future expiry time for the share link.")
+            return redirect(url_for('dashboard', folder=folder))
+
+        max_visits = parse_optional_positive_int(request.form.get('max_visits'))
+        file_key = get_file_key_for_current_user(username, session.get('password', ''), filename, folder)
+        if file_key is None:
+            flash("Could not create share link: file key was not found.")
+            return redirect(url_for('dashboard', folder=folder))
+
+        token = secrets.token_urlsafe(24)
+        secret = secrets.token_urlsafe(32)
+        encrypted_share_key = encrypt_file_key_for_share(file_key, token, secret)
+        create_share_link(file_row["id"], username, token, secret, encrypted_share_key,
+                          expires_at, max_visits)
+
+        share_url = url_for('shared_file', token=token, key=secret, _external=True)
+        flash("Share link created.")
+    except ValueError:
+        flash("Share link was not created because one of the limits was invalid.")
+    except Exception as e:
+        print(f"Share link creation failed: {e}")
+        flash("Share link could not be created.")
+
+    return redirect(url_for('dashboard', folder=folder))
+
+@app.route('/share/revoke/<token>', methods=['POST'])
+def revoke_file_share(token):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+
+    current_folder = request.form.get('current_folder', '')
+    revoke_share_link(token, session['username'])
+    flash("Share link revoked.")
+    return redirect(url_for('dashboard', folder=current_folder))
+
+@app.route('/share/<token>')
+def shared_file(token):
+    secret = request.args.get('key', '')
+    share, payload, error, status = validate_share_access(token, secret, "view_count")
+    if error:
+        return error, status
+
+    file_row, file_key = payload
+    decrypted, mime, source, bytes_transferred, error_message, error_status = load_shared_file_payload(file_row, file_key)
+    if error_message:
+        return error_message, error_status
+
+    increment_share_counter(token, "view_count")
+    if source == "bucket":
+        record_transfer_event(file_row["owner_username"], "share_view", "bucket", bytes_transferred)
+    record_share_event(
+        share["id"],
+        "view",
+        hashlib.sha256((request.remote_addr or "").encode()).hexdigest(),
+        bytes_transferred if source == "bucket" else 0,
+    )
+    download_url = url_for('shared_file_download', token=token, key=secret)
+    inline_url = None
+    if mime.startswith(("image/", "video/", "audio/")):
+        inline_url = f"data:{mime};base64,{base64.b64encode(decrypted).decode()}"
+    return render_template(
+        "shared_file.html",
+        file=file_row,
+        share=share,
+        view_count=share["view_count"] + 1,
+        download_url=download_url,
+        inline_url=inline_url,
+        mime=mime,
+    )
+
+@app.route('/share/<token>/download')
+def shared_file_download(token):
+    secret = request.args.get('key', '')
+    share, payload, error, status = validate_share_access(token, secret, "download_count")
+    if error:
+        return error, status
+
+    file_row, file_key = payload
+    increment_share_counter(token, "download_count")
+    response, status_code, source, bytes_transferred = make_shared_file_response(file_row, file_key, as_attachment=True)
+    if source == "bucket":
+        record_transfer_event(file_row["owner_username"], "share_download", "bucket", bytes_transferred)
+    record_share_event(
+        share["id"],
+        "download",
+        hashlib.sha256((request.remote_addr or "").encode()).hexdigest(),
+        bytes_transferred if source == "bucket" else 0,
+    )
+    return response, status_code
 
 @app.route('/delete_folder/<foldername>', methods=['POST'])
 def delete_folder(foldername):
@@ -287,14 +550,8 @@ def delete_folder(foldername):
         if os.path.exists(folder_path):
             shutil.rmtree(folder_path)
     
-    # Clean mapping
-    mapping = load_file_mapping(username)
     folder_prefix = (os.path.join(current_folder, foldername).replace('\\', '/') if current_folder else foldername) + '/'
-    
-    for key in [k for k in mapping if k.startswith(folder_prefix)]:
-        mapping.pop(key)
-    
-    save_file_mapping(username, mapping)
+    delete_files_in_folder(username, folder_prefix.rstrip('/'))
     return redirect(url_for('dashboard', folder=current_folder))
 
 @app.route('/download/<filetype>/<filename>')
@@ -322,6 +579,7 @@ def download_file(filetype, filename):
         enc_bytes = b2_download_bytes(b2_key)
         # Cache locally so future views are free and previews work
         if enc_bytes:
+            record_transfer_event(username, "download", "bucket", len(enc_bytes))
             os.makedirs(enc_dir, exist_ok=True)
             with open(enc_path, 'wb') as f:
                 f.write(enc_bytes)
@@ -330,11 +588,13 @@ def download_file(filetype, filename):
     if enc_bytes is None:
         return "File not found", 404
 
-    mapping = load_file_mapping(username)
-    mapping_key = os.path.join(folder, filename).replace('\\', '/') if folder else filename
-    original_name = mapping.get(mapping_key, filename)
+    file_row = get_file(username, filename, folder)
+    original_name = file_row["original_name"] if file_row else filename
 
-    key = derive_key(username, session.get('password', ''))
+    password = session.get('password', '')
+    key = get_file_key_for_current_user(username, password, filename, folder)
+    if key is None:
+        key = derive_key(username, password)
     try:
         decrypted = decrypt_bytes(enc_bytes, key)
         
@@ -374,6 +634,7 @@ def view_file(filetype, filename):
         enc_bytes = b2_download_bytes(b2_key)
         # Cache locally so future views are free and previews work
         if enc_bytes:
+            record_transfer_event(username, "view", "bucket", len(enc_bytes))
             os.makedirs(enc_dir, exist_ok=True)
             with open(enc_path, 'wb') as f:
                 f.write(enc_bytes)
@@ -383,15 +644,17 @@ def view_file(filetype, filename):
         return "File not found", 404
     
     # Decrypt on-demand to memory and stream
-    key = derive_key(username, session.get('password', ''))
+    password = session.get('password', '')
+    key = get_file_key_for_current_user(username, password, filename, folder)
+    if key is None:
+        key = derive_key(username, password)
     
     try:
         decrypted = decrypt_bytes(enc_bytes, key)
         
         # Determine mime type
-        mapping = load_file_mapping(username)
-        mapping_key = os.path.join(folder, filename).replace('\\', '/') if folder else filename
-        original_name = mapping.get(mapping_key, filename)
+        file_row = get_file(username, filename, folder)
+        original_name = file_row["original_name"] if file_row else filename
         
         ext = get_file_extension(original_name).lower()
         mime_types = {
@@ -501,6 +764,52 @@ def logout():
         
         session.clear()
     return redirect(url_for('login_user'))
+
+#=======================================================CLOUD MANAGEMENT===============================================================
+@app.route('/cloud/sync', methods=['POST'])
+def cloud_sync():
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    username = session['username']
+    result = sync_user_to_b2(username)
+    flash(f"Cloud sync complete: {result.get('uploaded', 0)} uploaded, {result.get('skipped', 0)} already synced, {result.get('errors', 0)} errors.")
+    return redirect(url_for('dashboard', tab='cloud'))
+
+@app.route('/cloud/push', methods=['POST'])
+def cloud_push():
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    rel_key = request.form.get('rel_key', '')
+    if not rel_key:
+        flash("No file specified.")
+        return redirect(url_for('dashboard', tab='cloud'))
+    success, msg = push_single_file_to_b2(session['username'], rel_key)
+    flash(msg)
+    return redirect(url_for('dashboard', tab='cloud'))
+
+@app.route('/cloud/pull', methods=['POST'])
+def cloud_pull():
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    rel_key = request.form.get('rel_key', '')
+    if not rel_key:
+        flash("No file specified.")
+        return redirect(url_for('dashboard', tab='cloud'))
+    success, msg = pull_single_file_from_b2(session['username'], rel_key)
+    flash(msg)
+    return redirect(url_for('dashboard', tab='cloud'))
+
+@app.route('/cloud/delete_cloud', methods=['POST'])
+def cloud_delete():
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    rel_key = request.form.get('rel_key', '')
+    if not rel_key:
+        flash("No file specified.")
+        return redirect(url_for('dashboard', tab='cloud'))
+    success, msg = delete_single_file_from_b2(session['username'], rel_key)
+    flash(msg)
+    return redirect(url_for('dashboard', tab='cloud'))
 
 #=======================================================CACHE PREVIEW SERVING=========================================================
 @app.route("/cache/<filename>")
