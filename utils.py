@@ -81,6 +81,30 @@ def load_users():
 
     return users
     
+
+def load_database_from_supabase():
+    if supabase is None:
+        return
+    try:
+        print("Syncing database from Supabase...")
+        # 1. Sync Files
+        files_res = supabase.table('files').select('*').execute()
+        for f in files_res.data:
+            from db import upsert_file
+            upsert_file(f['owner_username'], f['stored_name'], f['original_name'], f['folder'], f['size_bytes'], f['mime_type'], f['encrypted_path'], f['b2_key'], f['encryption_version'])
+        
+        # 2. Sync File Keys
+        keys_res = supabase.table('file_keys_sync').select('*').execute()
+        for k in keys_res.data:
+            from db import get_file, upsert_file_key
+            row = get_file(k['owner_username'], k['stored_name'], k['folder'])
+            if row:
+                upsert_file_key(row['id'], k['username'], k['encrypted_file_key'], k['access_role'])
+                
+        print("Supabase database sync complete.")
+    except Exception as e:
+        print(f"Error syncing from Supabase: {e}")
+
 def save_users(users):
     try:
         for username, data in users.items():

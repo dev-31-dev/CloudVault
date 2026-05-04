@@ -2,7 +2,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 
-from config import ADMIN_USER, db_path
+from config import ADMIN_USER, db_path, supabase
 
 
 def utc_now():
@@ -183,7 +183,7 @@ def upsert_file(owner_username, stored_name, original_name, folder, size_bytes, 
     folder = folder or ""
     with get_db() as conn:
         conn.execute(
-            """
+            '''
             INSERT INTO files (
                 owner_username, stored_name, original_name, folder, size_bytes,
                 mime_type, encrypted_path, b2_key, encryption_version, created_at, updated_at
@@ -197,7 +197,7 @@ def upsert_file(owner_username, stored_name, original_name, folder, size_bytes, 
                 b2_key = excluded.b2_key,
                 encryption_version = excluded.encryption_version,
                 updated_at = excluded.updated_at
-            """,
+            ''',
             (
                 owner_username, stored_name, original_name, folder, size_bytes,
                 mime_type, encrypted_path, b2_key, encryption_version, now, now,
@@ -207,6 +207,24 @@ def upsert_file(owner_username, stored_name, original_name, folder, size_bytes, 
             "SELECT id FROM files WHERE owner_username = ? AND folder = ? AND stored_name = ?",
             (owner_username, folder, stored_name),
         ).fetchone()
+    
+    # Supabase Sync
+    if supabase is not None:
+        try:
+            supabase.table('files').upsert({
+                "owner_username": owner_username,
+                "stored_name": stored_name,
+                "original_name": original_name,
+                "folder": folder,
+                "size_bytes": size_bytes,
+                "mime_type": mime_type,
+                "encrypted_path": encrypted_path,
+                "b2_key": b2_key,
+                "encryption_version": encryption_version
+            }).execute()
+        except Exception as e:
+            print(f"Supabase upsert_file error: {e}")
+
     return row["id"]
 
 
@@ -255,15 +273,30 @@ def move_file(owner_username, stored_name, current_folder, target_folder):
 def upsert_file_key(file_id, username, encrypted_file_key, access_role="owner"):
     with get_db() as conn:
         conn.execute(
-            """
+            '''
             INSERT INTO file_keys (file_id, username, encrypted_file_key, access_role, created_at)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(file_id, username) DO UPDATE SET
                 encrypted_file_key = excluded.encrypted_file_key,
                 access_role = excluded.access_role
-            """,
+            ''',
             (file_id, username, encrypted_file_key, access_role, utc_now()),
         )
+        row = conn.execute("SELECT owner_username, stored_name, folder FROM files WHERE id = ?", (file_id,)).fetchone()
+    
+    # Supabase Sync
+    if supabase is not None and row:
+        try:
+            supabase.table('file_keys_sync').upsert({
+                "owner_username": row["owner_username"],
+                "stored_name": row["stored_name"],
+                "folder": row["folder"],
+                "username": username,
+                "encrypted_file_key": encrypted_file_key,
+                "access_role": access_role
+            }).execute()
+        except Exception as e:
+            print(f"Supabase upsert_file_key error: {e}")
 
 
 def get_file_key(file_id, username):

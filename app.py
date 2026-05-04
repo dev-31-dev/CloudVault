@@ -167,6 +167,8 @@ def admin_panel():
     if not is_admin():
         return redirect(url_for("login_user"))
     users = load_users()
+from utils import load_database_from_supabase
+load_database_from_supabase()
     active_user = session.get("username", None)
     bucket_usage = get_bucket_usage()
     storage_usage = get_all_users_storage_usage(users)
@@ -198,6 +200,8 @@ def admin_remove_user():
     username = request.form.get("username")
     user_folder = os.path.join(users_dir, username)
     users = load_users()
+from utils import load_database_from_supabase
+load_database_from_supabase()
     if username in users:
         users.pop(username)
         save_users(users)
