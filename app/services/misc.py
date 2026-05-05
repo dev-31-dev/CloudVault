@@ -14,6 +14,101 @@ def get_file_key_for_current_user(username, password, stored_name, folder=''):
         return None
     return decrypt_file_key_for_user(key_row["encrypted_file_key"], username, password)
 
+def get_file_key_with_decryption_log(username, password, stored_name, folder, enc_bytes, source, operation):
+    """
+    Load and unwrap the per-file key while logging enough context to distinguish
+    missing key rows, RSA unwrap failures, and AES-GCM failures later.
+    """
+    folder = folder or ""
+    file_row = get_file(username, stored_name, folder)
+    db_size = file_row["size_bytes"] if file_row else None
+    b2_key = file_row["b2_key"] if file_row else None
+    b2_object_size = None
+    encrypted_size = len(enc_bytes) if enc_bytes is not None else None
+    local_key_row_found = False
+    sync_key_row_found = None
+    file_id = file_row["id"] if file_row else None
+
+    if file_row:
+        local_key_row_found = get_file_key(file_row["id"], username) is not None
+
+    if supabase is not None and file_row:
+        try:
+            sync_res = (
+                supabase.table("file_keys_sync")
+                .select("owner_username", count="exact")
+                .match({
+                    "owner_username": username,
+                    "stored_name": stored_name,
+                    "folder": folder,
+                    "username": username,
+                })
+                .limit(1)
+                .execute()
+            )
+            sync_key_row_found = bool(sync_res.data)
+        except Exception as e:
+            sync_key_row_found = "unknown"
+            print(
+                "DECRYPT_DIAG file_keys_sync_lookup_failed "
+                f"operation={operation} username={username} stored_name={stored_name} "
+                f"folder={folder!r} error={type(e).__name__}: {e}"
+            )
+
+    if s3_client is not None and b2_key:
+        try:
+            b2_head = s3_client.head_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
+            b2_object_size = b2_head.get("ContentLength")
+        except Exception as e:
+            b2_object_size = "unknown"
+            print(
+                "DECRYPT_DIAG b2_head_failed "
+                f"operation={operation} username={username} stored_name={stored_name} "
+                f"folder={folder!r} b2_key={b2_key} error={type(e).__name__}: {e}"
+            )
+
+    print(
+        "DECRYPT_DIAG pre_decrypt "
+        f"operation={operation} username={username} stored_name={stored_name} folder={folder!r} "
+        f"file_row_found={file_row is not None} file_id={file_id} "
+        f"file_keys_sync_row_found={sync_key_row_found} local_file_key_row_found={local_key_row_found} "
+        f"source={source} encrypted_bytes_len={encrypted_size} "
+        f"b2_object_size_bytes={b2_object_size} db_size_bytes={db_size} "
+        f"b2_key={b2_key}"
+    )
+
+    if not file_row:
+        print(
+            "DECRYPT_DIAG missing_file_metadata "
+            f"operation={operation} username={username} stored_name={stored_name} folder={folder!r}"
+        )
+        return None, file_row, "missing_file_metadata"
+
+    key_row = get_file_key(file_row["id"], username)
+    if not key_row:
+        print(
+            "DECRYPT_DIAG missing_file_key_row "
+            f"operation={operation} username={username} stored_name={stored_name} folder={folder!r} "
+            f"file_id={file_row['id']} file_keys_sync_row_found={sync_key_row_found}"
+        )
+        return None, file_row, "missing_file_key_row"
+
+    try:
+        key = decrypt_file_key_for_user(key_row["encrypted_file_key"], username, password)
+        print(
+            "DECRYPT_DIAG rsa_unwrap_succeeded "
+            f"operation={operation} username={username} stored_name={stored_name} folder={folder!r} "
+            f"file_id={file_row['id']}"
+        )
+        return key, file_row, None
+    except Exception as e:
+        print(
+            "DECRYPT_DIAG rsa_unwrap_failed "
+            f"operation={operation} username={username} stored_name={stored_name} folder={folder!r} "
+            f"file_id={file_row['id']} error={type(e).__name__}: {e}"
+        )
+        return None, file_row, "rsa_unwrap_failed"
+
 def save_e2ee_file_record(username, stored_name, original_name, folder, enc_path, b2_key, file_key):
     size_bytes = os.path.getsize(enc_path) if enc_path and os.path.exists(enc_path) else 0
     file_id = upsert_file(

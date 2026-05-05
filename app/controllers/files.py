@@ -56,9 +56,11 @@ def download_file(filetype, filename):
     
     # Try local first, then B2
     enc_bytes = None
+    enc_source = None
     if os.path.exists(enc_path):
         with open(enc_path, 'rb') as f:
             enc_bytes = f.read()
+        enc_source = "local"
     elif s3_client:
         b2_key = f"{username}/encrypted/"
         if folder:
@@ -74,6 +76,7 @@ def download_file(filetype, filename):
                 print(f"Cached {filename} locally from B2.")
                 with open(enc_path, 'rb') as f:
                     enc_bytes = f.read()
+                enc_source = "bucket"
             except Exception as e:
                 print(f"B2 download failed: {e}")
                 enc_bytes = None
@@ -81,13 +84,13 @@ def download_file(filetype, filename):
     if enc_bytes is None:
         return "File not found", 404
 
-    file_row = get_file(username, filename, folder)
-    original_name = file_row["original_name"] if file_row else filename
-
     password = session.get('password', '')
-    key = get_file_key_for_current_user(username, password, filename, folder)
-    if key is None:
-        key = derive_key(username, password)
+    key, file_row, key_error = get_file_key_with_decryption_log(
+        username, password, filename, folder, enc_bytes, enc_source, "download"
+    )
+    original_name = file_row["original_name"] if file_row else filename
+    if key_error:
+        return "Error decrypting file", 500
     try:
         decrypted = decrypt_bytes(enc_bytes, key)
         
@@ -98,6 +101,12 @@ def download_file(filetype, filename):
         return rv
         
     except Exception as e:
+        print(
+            "DECRYPT_DIAG aes_gcm_decrypt_failed "
+            f"operation=download username={username} stored_name={filename} folder={folder!r} "
+            f"encrypted_bytes_len={len(enc_bytes)} db_size_bytes={file_row['size_bytes'] if file_row else None} "
+            f"error={type(e).__name__}: {e}"
+        )
         print(f"Error downloading file {filename}: {e}")
         return "Error decrypting file", 500
 
@@ -116,9 +125,11 @@ def view_file(filetype, filename):
     
     # Try local first, then B2
     enc_bytes = None
+    enc_source = None
     if os.path.exists(enc_path):
         with open(enc_path, 'rb') as f:
             enc_bytes = f.read()
+        enc_source = "local"
     elif s3_client:
         b2_key = f"{username}/encrypted/"
         if folder:
@@ -134,6 +145,7 @@ def view_file(filetype, filename):
                 print(f"Cached {filename} locally from B2.")
                 with open(enc_path, 'rb') as f:
                     enc_bytes = f.read()
+                enc_source = "bucket"
             except Exception as e:
                 print(f"B2 download failed: {e}")
                 enc_bytes = None
@@ -143,15 +155,16 @@ def view_file(filetype, filename):
     
     # Decrypt on-demand to memory and stream
     password = session.get('password', '')
-    key = get_file_key_for_current_user(username, password, filename, folder)
-    if key is None:
-        key = derive_key(username, password)
+    key, file_row, key_error = get_file_key_with_decryption_log(
+        username, password, filename, folder, enc_bytes, enc_source, "view"
+    )
+    if key_error:
+        return "Error decrypting file", 500
     
     try:
         decrypted = decrypt_bytes(enc_bytes, key)
         
         # Determine mime type
-        file_row = get_file(username, filename, folder)
         original_name = file_row["original_name"] if file_row else filename
         
         ext = get_file_extension(original_name).lower()
@@ -199,6 +212,12 @@ def view_file(filetype, filename):
         return rv
         
     except Exception as e:
+        print(
+            "DECRYPT_DIAG aes_gcm_decrypt_failed "
+            f"operation=view username={username} stored_name={filename} folder={folder!r} "
+            f"encrypted_bytes_len={len(enc_bytes)} db_size_bytes={file_row['size_bytes'] if file_row else None} "
+            f"error={type(e).__name__}: {e}"
+        )
         print(f"Error viewing file {filename}: {e}")
         return "Error decrypting file", 500
 
