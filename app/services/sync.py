@@ -12,6 +12,35 @@ from config import users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME, US
 from app.models import *
 
 
+def sync_users_from_supabase():
+    """Mirror Supabase users into local SQLite before syncing FK-dependent rows."""
+    if supabase is None:
+        return 0
+
+    response = supabase.table('users').select('*').execute()
+    synced = 0
+    for user in response.data:
+        username = user.get('username')
+        password_hash = user.get('password_hash')
+        if not username or not password_hash:
+            print(f"Skipping Supabase user with missing username/password_hash: {user}")
+            continue
+        try:
+            upsert_user(
+                username,
+                password_hash,
+                user.get("role", "user"),
+                user.get("public_key"),
+                user.get("encrypted_private_key"),
+                user.get("private_key_salt"),
+                sync_remote=False,
+            )
+            synced += 1
+        except Exception as e:
+            print(f"Skipping Supabase user {username}: {e}")
+    return synced
+
+
 def load_users():
     users = {}
     try:
@@ -21,22 +50,12 @@ def load_users():
 
     if supabase is not None:
         try:
+            sync_users_from_supabase()
             response = supabase.table('users').select('*').execute()
             for user in response.data:
                 username = user['username']
                 password_hash = user['password_hash']
                 users[username] = {"password": password_hash}
-                try:
-                    upsert_user(
-                        username,
-                        password_hash,
-                        user.get("role", "user"),
-                        user.get("public_key"),
-                        user.get("encrypted_private_key"),
-                        user.get("private_key_salt"),
-                    )
-                except Exception as e:
-                    print(f"Failed to mirror Supabase user to SQLite: {e}")
             return users
         except Exception as e:
             print(f"Supabase load error: {e}")
@@ -48,27 +67,39 @@ def load_database_from_supabase():
         return
     try:
         print("Syncing database from Supabase...")
-        # 1. Sync Files
+        # 1. Sync Users first. Files have a foreign key to users(username).
+        user_count = sync_users_from_supabase()
+        print(f"Supabase user sync complete: {user_count} users mirrored.")
+
+        # 2. Sync Files
         files_res = supabase.table('files').select('*').execute()
+        file_count = 0
         for f in files_res.data:
             try:
                 from app.models import upsert_file
                 upsert_file(f['owner_username'], f['stored_name'], f['original_name'], f['folder'], f['size_bytes'], f['mime_type'], f['encrypted_path'], f['b2_key'], f['encryption_version'])
+                file_count += 1
             except Exception as e:
-                print(f"Skipping orphaned file {f['stored_name']}: {e}")
+                print(f"Skipping file {f.get('stored_name')} owner={f.get('owner_username')}: {e}")
+        print(f"Supabase file sync complete: {file_count} files mirrored.")
         
-        # 2. Sync File Keys
+        # 3. Sync File Keys after files exist locally.
         keys_res = supabase.table('file_keys_sync').select('*').execute()
+        key_count = 0
         for k in keys_res.data:
             try:
                 from app.models import get_file, upsert_file_key
                 row = get_file(k['owner_username'], k['stored_name'], k['folder'])
                 if row:
                     upsert_file_key(row['id'], k['username'], k['encrypted_file_key'], k['access_role'])
+                    key_count += 1
+                else:
+                    print(f"Skipping key without local file {k['stored_name']} owner={k['owner_username']} folder={k.get('folder', '')!r}")
             except Exception as e:
                 print(f"Skipping orphaned key {k['stored_name']}: {e}")
+        print(f"Supabase file key sync complete: {key_count} keys mirrored.")
                 
-        # 3. Sync Share Links. This table is optional for older Supabase setups.
+        # 4. Sync Share Links. This table is optional for older Supabase setups.
         try:
             shares_res = supabase.table('share_links_sync').select('*').execute()
         except Exception as e:

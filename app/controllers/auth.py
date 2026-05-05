@@ -106,10 +106,10 @@ def register_user():
 @app.route('/',methods=['GET','POST'])
 @app.route('/login',methods=['GET','POST'])
 def login_user():
-    users=load_users()
-    if request.method=='GET':
+    if request.method in ('GET', 'HEAD'):
         return render_template('login.html')
     if request.method=='POST':
+        users=load_users()
         username = request.form.get("username")
         password = request.form.get("password")
         if username==ADMIN_USER and password==ADMIN_PASSWORD:
@@ -130,6 +130,7 @@ def login_user():
             return redirect(url_for('dashboard'))
         else:
             return render_template('login.html',error="Invalid username or password")
+    return render_template('login.html')
 
 @app.route('/logout')
 def logout():

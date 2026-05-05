@@ -11,6 +11,7 @@ def upsert_user(
     public_key=None,
     encrypted_private_key=None,
     private_key_salt=None,
+    sync_remote=True,
 ):
     now = utc_now()
     with get_db() as conn:
@@ -41,7 +42,7 @@ def upsert_user(
             ),
         )
 
-    if supabase is not None:
+    if sync_remote and supabase is not None:
         payload = {
             "username": username,
             "password_hash": password_hash,
