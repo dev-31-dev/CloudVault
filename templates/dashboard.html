@@ -309,6 +309,55 @@
       return null;
     }
 
+    async function loadSecureAudio(button) {
+      const container = button.closest('.secure-audio-container');
+      const filename = container.dataset.filename;
+      const folder = container.dataset.folder;
+      button.textContent = 'Decrypting...';
+      button.disabled = true;
+      try {
+        const authRes = await fetch(`/api/file_auth/${filename}?folder=${encodeURIComponent(folder)}`);
+        if (!authRes.ok) throw new Error('Auth failed');
+        const authData = await authRes.json();
+        
+        const fileRes = await fetch(authData.url);
+        const encBuffer = await fileRes.arrayBuffer();
+        
+        const keyBytes = new Uint8Array(authData.key.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
+        const encBytes = new Uint8Array(encBuffer);
+        
+        const nonce = encBytes.slice(0, 16);
+        const tag = encBytes.slice(encBytes.length - 16);
+        const ciphertext = encBytes.slice(16, encBytes.length - 16);
+        
+        const combinedCiphertext = new Uint8Array(ciphertext.length + tag.length);
+        combinedCiphertext.set(ciphertext, 0);
+        combinedCiphertext.set(tag, ciphertext.length);
+        
+        const cryptoKey = await window.crypto.subtle.importKey(
+          'raw', keyBytes, {name: 'AES-GCM'}, false, ['decrypt']
+        );
+        
+        const plaintextBuffer = await window.crypto.subtle.decrypt(
+          {name: 'AES-GCM', iv: nonce, tagLength: 128},
+          cryptoKey,
+          combinedCiphertext
+        );
+        
+        const blob = new Blob([plaintextBuffer], {type: authData.mime});
+        const url = URL.createObjectURL(blob);
+        
+        const audio = container.querySelector('audio');
+        audio.src = url;
+        button.style.display = 'none';
+        audio.style.display = 'block';
+        audio.play();
+      } catch (e) {
+        console.error(e);
+        button.textContent = 'Error';
+      }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
       const uploadForm = document.getElementById('uploadForm');
       const uploadButton = document.getElementById('uploadButton');
@@ -1243,9 +1292,10 @@
                   </div>
 
                   {% elif file.hashed.endswith(('.mp3', '.wav', '.ogg')) %}
-                  <audio controls preload="none">
-                    <source src="{{ url_for('view_file', filetype='decrypted', filename=file.hashed) }}">
-                  </audio>
+                  <div class="secure-audio-container" data-filename="{{ file.hashed }}" data-folder="{{ current_folder }}">
+                    <button type="button" class="browse" onclick="loadSecureAudio(this)" style="margin: 20px;">Load Audio</button>
+                    <audio controls style="display:none; width: 90%; height: 40px; margin: 10px;"></audio>
+                  </div>
 
                   {% else %}
                   <div style="text-align:center; color:#999; padding:20px;">
@@ -1272,7 +1322,7 @@
                     <button type="submit">Delete</button>
                   </form>
                   <button
-                    onclick="openFullscreen('{{ url_for('view_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}')">
+                    onclick="openFullscreen('{{ url_for('client_viewer', filename=file.hashed, folder=current_folder) }}')">
                     Fullscreen
                   </button>
                 </div>

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Viewing File</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+    }
+    #media-container {
+      max-width: 100%;
+      max-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    img, video {
+      max-width: 100%;
+      max-height: 100vh;
+      object-fit: contain;
+    }
+    #status {
+      font-size: 18px;
+      margin: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div id="status">Authenticating...</div>
+  <div id="media-container"></div>
+
+  <script>
+    async function loadFile() {
+      const filename = "{{ filename }}";
+      const folder = "{{ folder }}";
+      const statusDiv = document.getElementById('status');
+      const container = document.getElementById('media-container');
+
+      try {
+        statusDiv.innerText = "Authenticating and fetching key...";
+        const authRes = await fetch(`/api/file_auth/${filename}?folder=${encodeURIComponent(folder)}`);
+        if (!authRes.ok) throw new Error('Failed to authenticate or file not in cloud');
+        const authData = await authRes.json();
+
+        statusDiv.innerText = "Downloading encrypted file...";
+        const fileRes = await fetch(authData.url);
+        if (!fileRes.ok) throw new Error('Failed to download from cloud storage');
+        const encBuffer = await fileRes.arrayBuffer();
+
+        statusDiv.innerText = "Decrypting client-side...";
+        const keyBytes = new Uint8Array(authData.key.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
+        const encBytes = new Uint8Array(encBuffer);
+
+        if (encBytes.length < 32) throw new Error("File too short to be valid encrypted data");
+
+        const nonce = encBytes.slice(0, 16);
+        const tag = encBytes.slice(encBytes.length - 16);
+        const ciphertext = encBytes.slice(16, encBytes.length - 16);
+
+        // AES-GCM in Web Crypto API requires ciphertext and tag to be concatenated
+        const combinedCiphertext = new Uint8Array(ciphertext.length + tag.length);
+        combinedCiphertext.set(ciphertext, 0);
+        combinedCiphertext.set(tag, ciphertext.length);
+
+        const cryptoKey = await window.crypto.subtle.importKey(
+          'raw', keyBytes, {name: 'AES-GCM'}, false, ['decrypt']
+        );
+
+        const plaintextBuffer = await window.crypto.subtle.decrypt(
+          {name: 'AES-GCM', iv: nonce, tagLength: 128},
+          cryptoKey,
+          combinedCiphertext
+        );
+
+        const blob = new Blob([plaintextBuffer], {type: authData.mime});
+        const url = URL.createObjectURL(blob);
+
+        statusDiv.style.display = 'none';
+
+        if (authData.mime.startsWith('image/')) {
+          const img = document.createElement('img');
+          img.src = url;
+          container.appendChild(img);
+        } else if (authData.mime.startsWith('video/')) {
+          const video = document.createElement('video');
+          video.controls = true;
+          video.autoplay = true;
+          video.src = url;
+          container.appendChild(video);
+        } else if (authData.mime.startsWith('audio/')) {
+          const audio = document.createElement('audio');
+          audio.controls = true;
+          audio.autoplay = true;
+          audio.src = url;
+          container.appendChild(audio);
+        } else {
+          statusDiv.style.display = 'block';
+          statusDiv.innerText = "File decrypted successfully. Downloading...";
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = authData.original_name;
+          a.click();
+        }
+
+      } catch (err) {
+        console.error(err);
+        statusDiv.innerText = "Error: " + err.message;
+      }
+    }
+
+    window.onload = loadFile;
+  </script>
+</body>
+</html>

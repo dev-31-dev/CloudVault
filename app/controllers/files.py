@@ -341,3 +341,55 @@ def serve_cached_preview(filename):
     rv.headers['ETag'] = etag
     return rv
 
+
+@app.route('/api/file_auth/<filename>')
+def api_file_auth(filename):
+    if 'username' not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+    
+    username = session['username']
+    password = session.get('password', '')
+    folder = request.args.get('folder', '')
+    
+    # get_file_key_with_decryption_log requires misc
+    from app.services.misc import get_file_key_with_decryption_log
+    
+    key, file_row, key_error = get_file_key_with_decryption_log(
+        username, password, filename, folder, None, "bucket", "auth"
+    )
+    if key_error or not file_row:
+        return jsonify({"error": "Error getting file key"}), 500
+        
+    if not file_row.get("b2_key") or not s3_client:
+        return jsonify({"error": "File not in cloud storage"}), 404
+        
+    try:
+        presigned_url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': B2_BUCKET_NAME, 'Key': file_row['b2_key']},
+            ExpiresIn=3600
+        )
+    except Exception as e:
+        return jsonify({"error": "B2 presigned URL failed"}), 500
+        
+    # Send hex key
+    hex_key = key.hex()
+    
+    original_name = file_row["original_name"]
+    from app.services.file_ops import get_mime_type
+    mime = get_mime_type(original_name)
+    
+    return jsonify({
+        "url": presigned_url,
+        "key": hex_key,
+        "mime": mime,
+        "original_name": original_name
+    })
+
+@app.route('/client_viewer/<filename>')
+def client_viewer(filename):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    folder = request.args.get('folder', '')
+    return render_template('viewer.html', filename=filename, folder=folder)
+
