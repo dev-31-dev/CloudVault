@@ -1,0 +1,324 @@
+import os
+import shutil
+import secrets
+import json
+import re
+import hashlib
+import time
+from datetime import datetime, timezone, timedelta
+from flask import render_template, request, redirect, url_for, session, flash, send_file, make_response, Response, jsonify
+from werkzeug.security import generate_password_hash, check_password_hash
+from config import app, ADMIN_USER, ADMIN_PASSWORD, cache_dir, users_dir, supabase, s3_client, B2_BUCKET_NAME, app_dir
+from app.models import *
+from app.services import *
+from Crypto.Random import get_random_bytes
+
+@app.route('/move_file/<filename>', methods=['POST'])
+def move_file(filename):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    
+    current_folder = request.form.get('current_folder', '')
+    target_folder = request.form.get('target_folder', '')
+    
+    move_files_helper(session['username'], [filename], current_folder, target_folder)
+    return redirect(url_for('dashboard', folder=current_folder))
+
+@app.route('/delete_folder/<foldername>', methods=['POST'])
+def delete_folder(foldername):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    
+    username = session['username']
+    current_folder = request.form.get('current_folder', '')
+    
+    # Delete from both locations
+    for filetype in ["decrypted", "encrypted"]:
+        folder_path = get_user_path(username, filetype, os.path.join(current_folder, foldername) if current_folder else foldername)
+        if os.path.exists(folder_path):
+            shutil.rmtree(folder_path)
+    
+    folder_prefix = (os.path.join(current_folder, foldername).replace('\\', '/') if current_folder else foldername) + '/'
+    delete_files_in_folder(username, folder_prefix.rstrip('/'))
+    return redirect(url_for('dashboard', folder=current_folder))
+
+@app.route('/download/<filetype>/<filename>')
+def download_file(filetype, filename):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+
+    username = session['username']
+    folder = request.args.get('folder', '')
+    enc_dir = os.path.join(users_dir, username, "encrypted")
+    if folder:
+        enc_dir = os.path.join(enc_dir, folder)
+    enc_path = os.path.join(enc_dir, filename + '.e')
+    
+    # Try local first, then B2
+    enc_bytes = None
+    if os.path.exists(enc_path):
+        with open(enc_path, 'rb') as f:
+            enc_bytes = f.read()
+    elif s3_client:
+        b2_key = f"{username}/encrypted/"
+        if folder:
+            b2_key += f"{folder}/"
+        b2_key += f"{filename}.e"
+        # Download directly to disk to avoid MemoryError and truncation
+        if s3_client:
+            try:
+                os.makedirs(enc_dir, exist_ok=True)
+                s3_client.download_file(B2_BUCKET_NAME, b2_key, enc_path)
+                file_size = os.path.getsize(enc_path)
+                record_transfer_event(username, "download", "bucket", file_size)
+                print(f"Cached {filename} locally from B2.")
+                with open(enc_path, 'rb') as f:
+                    enc_bytes = f.read()
+            except Exception as e:
+                print(f"B2 download failed: {e}")
+                enc_bytes = None
+    
+    if enc_bytes is None:
+        return "File not found", 404
+
+    file_row = get_file(username, filename, folder)
+    original_name = file_row["original_name"] if file_row else filename
+
+    password = session.get('password', '')
+    key = get_file_key_for_current_user(username, password, filename, folder)
+    if key is None:
+        key = derive_key(username, password)
+    try:
+        decrypted = decrypt_bytes(enc_bytes, key)
+        
+        rv = make_response(decrypted)
+        rv.headers['Content-Type'] = 'application/octet-stream'
+        rv.headers['Content-Disposition'] = f'attachment; filename="{original_name}"'
+        rv.headers['Content-Length'] = str(len(decrypted))
+        return rv
+        
+    except Exception as e:
+        print(f"Error downloading file {filename}: {e}")
+        return "Error decrypting file", 500
+
+@app.route('/view/<filetype>/<filename>')
+def view_file(filetype, filename):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    
+    username = session['username']
+    folder = request.args.get('folder', '')
+    enc_dir = os.path.join(users_dir, username, "encrypted")
+    if folder:
+        enc_dir = os.path.join(enc_dir, folder)
+    
+    enc_path = os.path.join(enc_dir, filename + '.e')
+    
+    # Try local first, then B2
+    enc_bytes = None
+    if os.path.exists(enc_path):
+        with open(enc_path, 'rb') as f:
+            enc_bytes = f.read()
+    elif s3_client:
+        b2_key = f"{username}/encrypted/"
+        if folder:
+            b2_key += f"{folder}/"
+        b2_key += f"{filename}.e"
+        # Download directly to disk to avoid MemoryError and truncation
+        if s3_client:
+            try:
+                os.makedirs(enc_dir, exist_ok=True)
+                s3_client.download_file(B2_BUCKET_NAME, b2_key, enc_path)
+                file_size = os.path.getsize(enc_path)
+                record_transfer_event(username, "view", "bucket", file_size)
+                print(f"Cached {filename} locally from B2.")
+                with open(enc_path, 'rb') as f:
+                    enc_bytes = f.read()
+            except Exception as e:
+                print(f"B2 download failed: {e}")
+                enc_bytes = None
+    
+    if enc_bytes is None:
+        return "File not found", 404
+    
+    # Decrypt on-demand to memory and stream
+    password = session.get('password', '')
+    key = get_file_key_for_current_user(username, password, filename, folder)
+    if key is None:
+        key = derive_key(username, password)
+    
+    try:
+        decrypted = decrypt_bytes(enc_bytes, key)
+        
+        # Determine mime type
+        file_row = get_file(username, filename, folder)
+        original_name = file_row["original_name"] if file_row else filename
+        
+        ext = get_file_extension(original_name).lower()
+        mime_types = {
+            '.mp4': 'video/mp4',
+            '.webm': 'video/webm',
+            '.mov': 'video/quicktime',
+            '.avi': 'video/x-msvideo',
+            '.mkv': 'video/x-matroska',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.png': 'image/png',
+            '.gif': 'image/gif',
+            '.mp3': 'audio/mpeg',
+            '.wav': 'audio/wav',
+            '.ogg': 'audio/ogg',
+        }
+        mime = mime_types.get(ext, 'application/octet-stream')
+        
+        # Support range requests for video streaming
+        file_size = len(decrypted)
+        range_header = request.headers.get('Range', None)
+        
+        if range_header:
+            m = re.match(r'bytes=(\d*)-(\d*)', range_header)
+            if m:
+                start = int(m.group(1)) if m.group(1) else 0
+                end = int(m.group(2)) if m.group(2) else file_size - 1
+                if start >= file_size:
+                    return make_response(("Requested Range Not Satisfiable", 416))
+                end = min(end, file_size - 1)
+                chunk = decrypted[start:end + 1]
+                rv = make_response(chunk)
+                rv.status_code = 206
+                rv.headers['Content-Type'] = mime
+                rv.headers['Content-Range'] = f'bytes {start}-{end}/{file_size}'
+                rv.headers['Accept-Ranges'] = 'bytes'
+                rv.headers['Content-Length'] = str(len(chunk))
+                return rv
+        
+        rv = make_response(decrypted)
+        rv.headers['Content-Type'] = mime
+        rv.headers['Content-Length'] = str(file_size)
+        rv.headers['Accept-Ranges'] = 'bytes'
+        return rv
+        
+    except Exception as e:
+        print(f"Error viewing file {filename}: {e}")
+        return "Error decrypting file", 500
+
+@app.route('/delete/<filetype>/<filename>', methods=['POST'])
+def delete_file(filetype, filename):
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    
+    current_folder = request.form.get('current_folder', '')
+    delete_files_helper(session['username'], [filename], current_folder)
+    return redirect(url_for('dashboard', folder=current_folder))
+
+@app.route('/delete_multiple', methods=['POST'])
+def delete_multiple():
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    
+    current_folder = request.form.get('current_folder', '')
+    selected_files = request.form.getlist('selected_files')
+    
+    deleted_count = delete_files_helper(session['username'], selected_files, current_folder)
+    print(f"Deleted {deleted_count} files")
+    return redirect(url_for('dashboard', folder=current_folder))
+
+@app.route('/move_files_batch', methods=['POST'])
+def move_files_batch():
+    if 'username' not in session:
+        return redirect(url_for('login_user'))
+    
+    current_folder = request.form.get('current_folder', '')
+    target_folder = request.form.get('target_folder', '')
+    files = request.form.getlist('files[]')
+    
+    move_files_helper(session['username'], files, current_folder, target_folder)
+    return redirect(url_for('dashboard', folder=current_folder))
+
+@app.route("/cache/<filename>")
+def serve_cached_preview(filename):
+    if "username" not in session:
+        return redirect(url_for("login_user"))
+
+    key = derive_key("cache", "vault")
+
+    target = None
+    mime = None
+    
+    # Define possible preview files
+    possible_previews = [
+        (filename + "_thumb.jpg.e", "image/jpeg"),
+        (filename + "_strip.jpg.e", "image/jpeg"),
+        (filename + "_grid.jpg.e", "image/jpeg"),
+        (filename + "_preview.mp4.e", "video/mp4")
+    ]
+    
+    for cache_file, preview_mime in possible_previews:
+        # Check local first
+        local_path = os.path.join(cache_dir, cache_file)
+        if os.path.exists(local_path):
+            target = local_path
+            mime = preview_mime
+            break
+        # Try B2
+        elif s3_client:
+            if download_cache_from_b2(cache_file):
+                target = local_path
+                mime = preview_mime
+                break
+    
+    if not target:
+        print(f"Cache not found for: {filename}")
+        return "Cache not found", 404
+    
+    # Generate ETag from file modification time + size for browser caching
+    file_stat = os.stat(target)
+    etag = hashlib.md5(f"{target}:{file_stat.st_mtime}:{file_stat.st_size}".encode()).hexdigest()
+    
+    # Check If-None-Match header - return 304 if browser already has this version
+    if request.headers.get('If-None-Match') == etag:
+        return make_response('', 304)
+    
+    try:
+        with open(target, "rb") as f:
+            enc_bytes = f.read()
+        decrypted = decrypt_bytes(enc_bytes, key)  # returns bytes
+    except Exception as e:
+        print(f"Decrypt cache failed for {filename}:", e)
+        import traceback
+        traceback.print_exc()
+        return "Error decrypting preview", 500
+    
+    file_size = len(decrypted)
+    range_header = request.headers.get('Range', None)
+    if range_header:
+        # format: "bytes=start-end"
+        m = re.match(r'bytes=(\d*)-(\d*)', range_header)
+        if m:
+            start = int(m.group(1)) if m.group(1) else 0
+            end = int(m.group(2)) if m.group(2) else file_size - 1
+            if start >= file_size:
+                # invalid range
+                return make_response(("Requested Range Not Satisfiable", 416))
+            end = min(end, file_size - 1)
+            chunk = decrypted[start:end + 1]
+            rv = make_response(chunk)
+            rv.status_code = 206
+            rv.headers['Content-Type'] = mime
+            rv.headers['Content-Range'] = f'bytes {start}-{end}/{file_size}'
+            rv.headers['Accept-Ranges'] = 'bytes'
+            rv.headers['Content-Length'] = str(len(chunk))
+            rv.headers['Cache-Control'] = 'private, max-age=86400'
+            rv.headers['ETag'] = etag
+            return rv
+
+    # no Range header -> send whole file
+    rv = make_response(decrypted)
+    rv.headers['Content-Type'] = mime
+    rv.headers['Content-Length'] = str(file_size)
+    rv.headers['Accept-Ranges'] = 'bytes'
+    # Cache previews in browser for 24 hours - they rarely change
+    rv.headers['Cache-Control'] = 'private, max-age=86400'
+    rv.headers['ETag'] = etag
+    return rv
+

@@ -2,7 +2,7 @@ FROM python:3.10-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1 \
-    FLASK_APP=app.py \
+    FLASK_APP=run.py \
     DATA_DIR=/app/Local_Server
 
 WORKDIR /app
@@ -24,4 +24,4 @@ RUN mkdir -p /app/Local_Server/users /app/Local_Server/cache
 
 EXPOSE 5000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--timeout", "180", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--timeout", "180", "run:app"]

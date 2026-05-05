@@ -7,7 +7,7 @@ services:
     volumes:
       - ./local_data:/app/Local_Server
     environment:
-      - FLASK_APP=app.py
+      - FLASK_APP=run.py
       - DATA_DIR=/app/Local_Server
       - SECRET_KEY=${SECRET_KEY:-dev-only-change-me}
       - ADMIN_USER=${ADMIN_USER:-admin}
