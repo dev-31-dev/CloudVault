@@ -113,7 +113,7 @@ def load_database_from_supabase():
                     row = get_file(s['owner_username'], s['stored_name'], s['folder'])
                     if row and not get_share_link(s['token']):
                         create_share_link(row['id'], s['owner_username'], s['token'], s['url_secret'],
-                                          s['encrypted_share_key'], s['expires_at'], s['max_views'])
+                                          s['encrypted_share_key'], s['expires_at'], s['max_views'], sync_remote=False)
                         # If it was revoked or had views, update it
                         with get_db() as conn:
                             conn.execute("UPDATE share_links SET view_count = ?, download_count = ?, revoked = ? WHERE token = ?",

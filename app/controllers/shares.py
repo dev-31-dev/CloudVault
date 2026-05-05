@@ -130,33 +130,59 @@ def shared_file(token):
     if error:
         return error, status
 
+    return render_template(
+        "viewer.html",
+        filename=None,
+        folder=None,
+        share_token=token,
+        share_secret=secret
+    )
+
+@app.route('/api/share_auth/<token>', methods=['GET', 'OPTIONS'])
+def api_share_auth(token):
+    if request.method == 'OPTIONS':
+        response = make_response()
+        response.headers.add("Access-Control-Allow-Origin", "*")
+        response.headers.add("Access-Control-Allow-Headers", "Content-Type,Authorization")
+        response.headers.add("Access-Control-Allow-Methods", "GET,OPTIONS")
+        return response
+
+    secret = request.args.get('key', '')
+    share, payload, error, status = validate_share_access(token, secret, "view_count")
+    if error:
+        return jsonify({"error": error}), status
+
     file_row, file_key = payload
-    decrypted, mime, source, bytes_transferred, error_message, error_status = load_shared_file_payload(file_row, file_key)
-    if error_message:
-        return error_message, error_status
+    file_row = dict(file_row)
+    
+    if not file_row.get("b2_key") or not s3_client:
+        return jsonify({"error": "File not in cloud storage"}), 404
+
+    try:
+        presigned_url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': B2_BUCKET_NAME, 'Key': file_row['b2_key']},
+            ExpiresIn=3600
+        )
+    except Exception as e:
+        return jsonify({"error": "B2 presigned URL failed"}), 500
+
+    hex_key = file_key.hex()
+    original_name = file_row["original_name"]
+    from app.services.file_ops import get_mime_type
+    mime = get_mime_type(original_name)
 
     increment_share_counter(token, "view_count")
-    if source == "bucket":
-        record_transfer_event(file_row["owner_username"], "share_view", "bucket", bytes_transferred)
-    record_share_event(
-        share["id"],
-        "view",
-        hashlib.sha256((request.remote_addr or "").encode()).hexdigest(),
-        bytes_transferred if source == "bucket" else 0,
-    )
-    download_url = url_for('shared_file_download', token=token, key=secret)
-    inline_url = None
-    if mime.startswith(("image/", "video/", "audio/")):
-        inline_url = f"data:{mime};base64,{base64.b64encode(decrypted).decode()}"
-    return render_template(
-        "shared_file.html",
-        file=file_row,
-        share=share,
-        view_count=share["view_count"] + 1,
-        download_url=download_url,
-        inline_url=inline_url,
-        mime=mime,
-    )
+    record_share_event(share["id"], "view", hashlib.sha256((request.remote_addr or "").encode()).hexdigest(), 0)
+
+    response = jsonify({
+        "url": presigned_url,
+        "key": hex_key,
+        "mime": mime,
+        "original_name": original_name
+    })
+    response.headers.add("Access-Control-Allow-Origin", "*")
+    return response
 
 @app.route('/share/<token>/download')
 def shared_file_download(token):

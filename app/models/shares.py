@@ -5,7 +5,7 @@ from config import ADMIN_USER, db_path, supabase
 from .core import utc_now, get_db
 
 def create_share_link(file_id, owner_username, token, url_secret, encrypted_share_key, expires_at=None,
-                      max_visits=None):
+                      max_visits=None, sync_remote=True):
     now = utc_now()
     with get_db() as conn:
         conn.execute(
@@ -31,9 +31,9 @@ def create_share_link(file_id, owner_username, token, url_secret, encrypted_shar
         )
         row = conn.execute("SELECT stored_name, folder FROM files WHERE id = ?", (file_id,)).fetchone()
         
-    if supabase is not None and row:
+    if sync_remote and supabase is not None and row:
         try:
-            supabase.table('share_links_sync').insert({
+            supabase.table('share_links_sync').upsert({
                 "owner_username": owner_username,
                 "stored_name": row["stored_name"],
                 "folder": row["folder"],

@@ -42,12 +42,20 @@
     async function loadFile() {
       const filename = "{{ filename }}";
       const folder = "{{ folder }}";
+      const shareToken = "{{ share_token }}";
+      const shareSecret = "{{ share_secret }}";
+      
       const statusDiv = document.getElementById('status');
       const container = document.getElementById('media-container');
 
       try {
         statusDiv.innerText = "Authenticating and fetching key...";
-        const authRes = await fetch(`/api/file_auth/${filename}?folder=${encodeURIComponent(folder)}`);
+        let authRes;
+        if (shareToken && shareToken !== "None" && shareToken !== "") {
+          authRes = await fetch(`/api/share_auth/${shareToken}?key=${encodeURIComponent(shareSecret)}`);
+        } else {
+          authRes = await fetch(`/api/file_auth/${filename}?folder=${encodeURIComponent(folder)}`);
+        }
         if (!authRes.ok) throw new Error(`Auth failed with status ${authRes.status}: ${await authRes.text()}`);
         const authData = await authRes.json();
 
