@@ -360,6 +360,8 @@ def api_file_auth(filename):
     if key_error or not file_row:
         return jsonify({"error": "Error getting file key"}), 500
         
+    file_row = dict(file_row)
+        
     if not file_row.get("b2_key") or not s3_client:
         return jsonify({"error": "File not in cloud storage"}), 404
         
