@@ -48,12 +48,12 @@
       try {
         statusDiv.innerText = "Authenticating and fetching key...";
         const authRes = await fetch(`/api/file_auth/${filename}?folder=${encodeURIComponent(folder)}`);
-        if (!authRes.ok) throw new Error('Failed to authenticate or file not in cloud');
+        if (!authRes.ok) throw new Error(`Auth failed with status ${authRes.status}: ${await authRes.text()}`);
         const authData = await authRes.json();
 
         statusDiv.innerText = "Downloading encrypted file...";
         const fileRes = await fetch(authData.url);
-        if (!fileRes.ok) throw new Error('Failed to download from cloud storage');
+        if (!fileRes.ok) throw new Error(`File fetch failed with status ${fileRes.status}: ${await fileRes.text()}`);
         const encBuffer = await fileRes.arrayBuffer();
 
         statusDiv.innerText = "Decrypting client-side...";

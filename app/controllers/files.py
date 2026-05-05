@@ -342,8 +342,14 @@ def serve_cached_preview(filename):
     return rv
 
 
-@app.route('/api/file_auth/<filename>')
+@app.route('/api/file_auth/<filename>', methods=['GET', 'OPTIONS'])
 def api_file_auth(filename):
+    if request.method == 'OPTIONS':
+        response = make_response()
+        response.headers.add("Access-Control-Allow-Origin", "*")
+        response.headers.add("Access-Control-Allow-Headers", "Content-Type,Authorization")
+        response.headers.add("Access-Control-Allow-Methods", "GET,OPTIONS")
+        return response
     if 'username' not in session:
         return jsonify({"error": "Unauthorized"}), 401
     
@@ -381,12 +387,14 @@ def api_file_auth(filename):
     from app.services.file_ops import get_mime_type
     mime = get_mime_type(original_name)
     
-    return jsonify({
+    response = jsonify({
         "url": presigned_url,
         "key": hex_key,
         "mime": mime,
         "original_name": original_name
     })
+    response.headers.add("Access-Control-Allow-Origin", "*")
+    return response
 
 @app.route('/client_viewer/<filename>')
 def client_viewer(filename):
