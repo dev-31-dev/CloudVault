@@ -122,7 +122,7 @@
                     kindInput.value = kind;
                     form.appendChild(kindInput);
                 });
-                form.submit();
+                doAjaxUpload(form);
             }
 
             files.forEach((file, index) => {
@@ -175,6 +175,64 @@
 
             // If no async previews were needed, submit right away
             if (pending === 0) trySubmit();
+        }
+
+        function doAjaxUpload(form) {
+            const xhr = new XMLHttpRequest();
+            const formData = new FormData(form);
+            const uploadId = Math.random().toString(36).substring(2, 15);
+            formData.append("upload_id", uploadId);
+
+            const container = document.getElementById('upload-progress-container');
+            const bar = document.getElementById('upload-progress-bar');
+            const text = document.getElementById('upload-progress-text');
+            const dismissBtn = document.getElementById('upload-progress-dismiss');
+
+            container.style.display = 'flex';
+            bar.style.width = '0%';
+            text.textContent = 'Uploading to server... 0%';
+            dismissBtn.style.display = 'none';
+
+            xhr.upload.addEventListener('progress', (e) => {
+                if (e.lengthComputable) {
+                    const percent = Math.round((e.loaded / e.total) * 100);
+                    // Use only half the bar for the browser->server upload
+                    bar.style.width = (percent / 2) + '%';
+                    text.textContent = `Uploading to server... ${percent}%`;
+                    bar.style.width = percent + '%';
+                    text.textContent = `Uploading... ${percent}%`;
+                }
+            });
+
+            xhr.addEventListener('load', () => {
+                if (xhr.status >= 200 && xhr.status < 400) {
+                    text.textContent = 'Upload completed successfully';
+                    bar.style.width = '100%';
+                    setTimeout(() => window.location.reload(), 500);
+                } else {
+                    let errMsg = 'Upload failed';
+                    try {
+                        const data = JSON.parse(xhr.responseText);
+                        if (data.message) errMsg = data.message;
+                    } catch (e) {}
+                    text.textContent = errMsg;
+                    dismissBtn.style.display = 'block';
+                }
+            });
+
+            xhr.addEventListener('error', () => {
+                text.textContent = 'Upload failed';
+                dismissBtn.style.display = 'block';
+            });
+
+            xhr.open('POST', form.action, true);
+            xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+            xhr.send(formData);
+        }
+
+        function dismissUploadProgress() {
+            document.getElementById('upload-progress-container').style.display = 'none';
+            window.location.reload();
         }
 
         /* -----------------------------------------------
@@ -916,6 +974,66 @@
             color: #8a8a8a;
             font-size: 14px;
         }
+
+        /* --- UI Progress Bar --- */
+        #upload-progress-container {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: white;
+            padding: 16px 24px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+            display: none;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 100;
+            width: 320px;
+            border: 1px solid #e5e5e5;
+        }
+
+        #upload-progress-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        #upload-progress-text {
+            font-size: 14px;
+            font-weight: 600;
+            color: #333;
+            margin: 0;
+        }
+
+        #upload-progress-dismiss {
+            background: none;
+            border: none;
+            font-size: 18px;
+            cursor: pointer;
+            color: #8a8a8a;
+            padding: 0;
+            line-height: 1;
+        }
+
+        #upload-progress-dismiss:hover {
+            color: #333;
+        }
+
+        #upload-progress-track {
+            width: 100%;
+            height: 6px;
+            background: #f0f0f0;
+            border-radius: 3px;
+            overflow: hidden;
+        }
+
+        #upload-progress-bar {
+            height: 100%;
+            width: 0%;
+            background: #ff784b;
+            transition: width 0.2s ease-out;
+        }
     </style>
 </head>
 
@@ -951,12 +1069,12 @@
                 <button type="button" id="new-folder-button" onclick="createFolderInCurrentDirectory()">New
                     Folder</button>
             </div>
-            <form id="cloudUploadForm" action="{{ url_for('dashboard', folder=current_folder) }}" method="post"
+            <form id="cloudUploadForm" action="{{ url_for('dashboard') }}?folder={{ current_folder }}" method="post"
                 enctype="multipart/form-data" style="display: none;">
                 <input id="cloudUploadInput" type="file" name="files" multiple required
                     onchange="submitUploadWhenSelected(this)">
             </form>
-            <form id="createFolderForm" action="{{ url_for('dashboard', folder=current_folder) }}" method="post"
+            <form id="createFolderForm" action="{{ url_for('dashboard') }}?folder={{ current_folder }}" method="post"
                 style="display: none;">
                 <input id="folderNameInput" type="hidden" name="folder_name">
                 <input type="hidden" name="create_folder" value="1">
@@ -967,7 +1085,7 @@
             <div id="main-top-bar">
                 <div id="directory-title">
                     {% if current_folder %}
-                    <a id="back-button" href="{{ url_for('dashboard', folder=parent_folder) }}">Back</a>
+                    <a id="back-button" href="{{ url_for('dashboard') }}?folder={{ parent_folder }}">Back</a>
                     {% endif %}
                     <h2 id="current-title">{{ current_folder.split('/')[-1] if current_folder else 'My Files' }}</h2>
                 </div>
@@ -1017,12 +1135,12 @@
                     style="cursor:pointer;">
                     {% if kind == 'image' %}
                     {# On error: hide the broken img and show the fallback emoji span #}
-                    <img src="{{ url_for('serve_cached_preview', filename=file.filename, ext=file.preview_ext) if file.preview_ext else url_for('serve_cached_preview', filename=file.filename) }}"
+                    <img src="{{ url_for('serve_cached_preview', filename=file.filename) }}{{ ('?ext=' ~ file.preview_ext) if file.preview_ext else '' }}"
                         alt="{{ file.original_name }}"
                         onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
                     <span style="display:none;font-size:36px;align-items:center;justify-content:center;">&#128247;</span>
                     {% elif kind == 'video' %}
-                    <img src="{{ url_for('serve_cached_preview', filename=file.filename, ext=file.preview_ext) if file.preview_ext else url_for('serve_cached_preview', filename=file.filename) }}"
+                    <img src="{{ url_for('serve_cached_preview', filename=file.filename) }}{{ ('?ext=' ~ file.preview_ext) if file.preview_ext else '' }}"
                         alt="{{ file.original_name }}"
                         onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
                     <span style="display:none;font-size:36px;align-items:center;justify-content:center;">&#127909;</span>
@@ -1085,7 +1203,7 @@
                 <div class="tile-row">
                     {% for folder in cloud_library.folders %}
                     <div class="cloud-tile folder-tile" data-name="{{ folder.name }}" data-extension="folder"
-                        onclick="window.location.href='{{ url_for('dashboard', folder=folder.path) }}'">
+                        onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">
                         <div class="tile-preview">Folder</div>
                         <h4 title="{{ folder.name }}">{{ folder.name }}</h4>
                         <p>Backblaze B2 folder</p>
@@ -1278,6 +1396,16 @@
                 </div>
             </div>
         </main>
+    </div>
+
+    <div id="upload-progress-container">
+        <div id="upload-progress-header">
+            <span id="upload-progress-text">Uploading...</span>
+            <button id="upload-progress-dismiss" onclick="dismissUploadProgress()" style="display: none;">&times;</button>
+        </div>
+        <div id="upload-progress-track">
+            <div id="upload-progress-bar"></div>
+        </div>
     </div>
 </body>
 

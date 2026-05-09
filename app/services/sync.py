@@ -1,7 +1,7 @@
 import os
-from config import users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME
+import config
+from config import USERS_DIR as users_dir, CACHE_DIR as cache_dir, B2_BUCKET_NAME
 from app.models import list_users, upsert_user
-
 
 def load_users():
     """Return {username: {"password": hash}} dict sourced from Supabase."""
@@ -11,16 +11,15 @@ def load_users():
         print(f"Supabase load_users error: {e}")
         return {}
 
-
 def sync_user_to_b2(username):
     """Sync a single user's local encrypted files to B2."""
-    if not s3_client:
+    if not config.s3_client:
         return {"error": "B2 not configured", "uploaded": 0, "skipped": 0}
 
     existing_b2_keys = set()
     prefix = f"{username}/encrypted/"
     try:
-        paginator = s3_client.get_paginator('list_objects_v2')
+        paginator = config.s3_client.get_paginator('list_objects_v2')
         for page in paginator.paginate(Bucket=B2_BUCKET_NAME, Prefix=prefix):
             for obj in page.get('Contents', []):
                 existing_b2_keys.add(obj['Key'])
@@ -48,7 +47,7 @@ def sync_user_to_b2(username):
                 b2_key = f"{username}/encrypted/{rel_path}/{fname}"
 
             try:
-                s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
+                config.s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
                 uploaded += 1
                 existing_b2_keys.add(b2_key)
             except Exception as e:
@@ -56,10 +55,9 @@ def sync_user_to_b2(username):
 
     return {"uploaded": uploaded, "skipped": skipped, "errors": len(errors)}
 
-
 def push_single_file_to_b2(username, rel_key):
     """Push a single local file to B2 by its relative key."""
-    if not s3_client:
+    if not config.s3_client:
         return False, "B2 not configured"
 
     user_enc_dir = os.path.join(users_dir, username, "encrypted")
@@ -69,28 +67,26 @@ def push_single_file_to_b2(username, rel_key):
 
     b2_key = f"{username}/encrypted/{rel_key}"
     try:
-        s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
+        config.s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
         return True, "Uploaded to cloud"
     except Exception as e:
         return False, str(e)
-
 
 def sync_local_to_b2():
     """
     Sync all local encrypted files and cache previews to B2.
     Returns a dict with sync stats.
     """
-    if not s3_client:
+    if not config.s3_client:
         return {"error": "B2 client not configured", "uploaded": 0, "skipped": 0}
 
     uploaded = 0
     skipped = 0
     errors = []
 
-    # --- 0. Get all existing keys in B2 to avoid HeadObject 403 errors ---
     existing_b2_keys = set()
     try:
-        paginator = s3_client.get_paginator('list_objects_v2')
+        paginator = config.s3_client.get_paginator('list_objects_v2')
         for page in paginator.paginate(Bucket=B2_BUCKET_NAME):
             for obj in page.get('Contents', []):
                 existing_b2_keys.add(obj['Key'])
@@ -98,7 +94,6 @@ def sync_local_to_b2():
         print(f"Failed to list B2 objects for sync: {e}")
         return {"error": str(e), "uploaded": 0, "skipped": 0}
 
-    # --- 1. Sync user encrypted files ---
     if os.path.exists(users_dir):
         for username in os.listdir(users_dir):
             user_enc_dir = os.path.join(users_dir, username, "encrypted")
@@ -119,7 +114,7 @@ def sync_local_to_b2():
                         b2_key = f"{username}/encrypted/{rel_path}/{filename}"
 
                     try:
-                        s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
+                        config.s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
                         uploaded += 1
                         existing_b2_keys.add(b2_key)
                         print(f"Synced to B2: {b2_key}")
@@ -127,7 +122,6 @@ def sync_local_to_b2():
                         errors.append(f"{b2_key}: {e}")
                         print(f"Sync upload failed for {b2_key}: {e}")
 
-    # --- 2. Sync cache/preview files ---
     if os.path.exists(cache_dir):
         for filename in os.listdir(cache_dir):
             local_path = os.path.join(cache_dir, filename)
@@ -139,7 +133,7 @@ def sync_local_to_b2():
                 skipped += 1
             else:
                 try:
-                    s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
+                    config.s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
                     uploaded += 1
                     existing_b2_keys.add(b2_key)
                     print(f"Synced preview to B2: {b2_key}")

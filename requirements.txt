@@ -1,8 +1,35 @@
-Flask==3.0.0
-pycryptodome==3.19.0
-werkzeug==3.0.1
+# Core ASGI framework
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+starlette==0.37.2
+
+# Template rendering
+jinja2==3.1.4
+
+# Sessions & security
+itsdangerous==2.2.0
+python-multipart==0.0.9
+
+# Async file I/O
+aiofiles==23.2.1
+
+# Async S3 / B2
+aioboto3==13.1.1
+
+# Supabase (sync client; calls run in thread-pool)
 supabase==2.3.4
 gotrue==2.8.1
+
+# Cryptography
+pycryptodome==3.19.0
+
+# Password hashing (werkzeug verifies legacy Flask/Werkzeug hashes in Supabase)
+bcrypt==4.1.3
+passlib[bcrypt]==1.7.4
+werkzeug==3.1.3
+
+# Env
 python-dotenv==1.0.1
-boto3==1.34.0
-gunicorn==21.2.0
+
+# ASGI background job support
+anyio==4.3.0

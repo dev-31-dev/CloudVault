@@ -1,23 +1,24 @@
-# SecureVault
+# CloudVault
 
-A secure cloud-native file vault with End-to-End Encryption (E2EE) properties.
+A high-performance, async-first cloud file vault with End-to-End Encryption (E2EE) properties.
 
 ## Features
 
-- **User Registration & Login**: Secure authentication with local sessions.
+- **FastAPI Backend**: Fully asynchronous core built on ASGI, enabling maximum I/O throughput.
+- **User Registration & Login**: Secure authentication with local sessions via `Starlette.SessionMiddleware`.
 - **AES-GCM Encryption**: All files are encrypted at rest with random per-file keys.
 - **Supabase-First Architecture**: High-speed metadata management; no local SQLite dependencies.
 - **E2EE Key Wrapping**: File keys are wrapped with RSA-2048 public keys. Private keys are Scrypt-protected.
-- **Metadata Caching**: Instant dashboard loading by trusting database metadata instead of slow cloud API listings.
+- **Async Metadata Caching**: Instant dashboard loading by fetching metadata (Supabase, B2 cache) concurrently via `asyncio.gather`.
 - **Public Share Links**: Secure sharing with link secrets, expiry, visit limits, and revocation.
-- **Media Previews**: Browser-generated thumbnails for images and videos, cached on the server and B2.
-- **Cloud-Native**: Fully integrated with Supabase (Database) and Backblaze B2 (Storage).
+- **Non-blocking I/O**: Local disk reads use `aiofiles`, while slow Backblaze B2 uploads use FastAPI `BackgroundTasks`.
+- **Cloud-Native**: Fully integrated with Supabase (Database) and Backblaze B2 (Storage) using `aioboto3`.
 
 ## Tech Stack
 
-- **Backend**: Python 3.10, Flask
+- **Backend**: Python 3.11, FastAPI, Uvicorn (ASGI)
 - **Database**: Supabase (PostgreSQL)
-- **Cloud Storage**: Backblaze B2
+- **Cloud Storage**: Backblaze B2 (via `aioboto3`)
 - **Cryptography**: PyCryptodome (RSA, AES-GCM, Scrypt)
 
 ## Supabase Setup
@@ -90,7 +91,7 @@ create index if not exists file_keys_sync_owner_file_idx on public.file_keys_syn
 
 ## Environment Variables
 
-- `SECRET_KEY`: Flask session secret.
+- `SECRET_KEY`: Starlette session secret.
 - `SUPABASE_URL`: Your Supabase Project URL.
 - `SUPABASE_KEY`: Your Supabase Service Role Key.
 - `B2_ENDPOINT`: Backblaze S3-compatible endpoint.
@@ -99,8 +100,17 @@ create index if not exists file_keys_sync_owner_file_idx on public.file_keys_syn
 - `B2_BUCKET_NAME`: Backblaze Bucket Name.
 - `ADMIN_USER`: Admin username.
 - `ADMIN_PASSWORD`: Admin password.
+- `USER_STORAGE_LIMIT_BYTES`: Limit per user (bytes).
+- `TOTAL_STORAGE_LIMIT_BYTES`: Total system limit (bytes).
 
-## Run Locally
+## Run with Docker (Recommended)
+
+```bash
+docker-compose up -d --build
+```
+Open `http://localhost:8000` to access the vault.
+
+## Run Locally (Development)
 
 ```bash
 python -m venv .venv
@@ -108,5 +118,4 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python run.py
 ```
-
-Open `http://localhost:5000` to access the vault.
+Open `http://localhost:8000` to access the vault.

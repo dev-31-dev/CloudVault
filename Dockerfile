@@ -1,13 +1,13 @@
-FROM python:3.10-slim
+FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1 \
-    FLASK_APP=run.py \
     DATA_DIR=/app/Local_Server
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y \
+# System libs needed by PyCryptodome and image processing
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
@@ -22,6 +22,8 @@ COPY . .
 
 RUN mkdir -p /app/Local_Server/users /app/Local_Server/cache
 
-EXPOSE 5000
+EXPOSE 8000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--timeout", "180", "run:app"]
+# 4 async workers — each handles thousands of concurrent requests via uvicorn
+CMD ["uvicorn", "run:app", "--host", "0.0.0.0", "--port", "8000", \
+     "--workers", "4", "--timeout-keep-alive", "30"]

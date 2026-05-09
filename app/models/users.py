@@ -1,6 +1,6 @@
-from config import ADMIN_USER, supabase
+import config
+from config import ADMIN_USER
 from .core import utc_now
-
 
 def upsert_user(
     username,
@@ -9,7 +9,7 @@ def upsert_user(
     public_key=None,
     encrypted_private_key=None,
     private_key_salt=None,
-    sync_remote=True,  # kept for call-site compatibility
+    sync_remote=True,  
 ):
     now = utc_now()
     payload = {
@@ -24,35 +24,32 @@ def upsert_user(
         payload["encrypted_private_key"] = encrypted_private_key
     if private_key_salt is not None:
         payload["private_key_salt"] = private_key_salt
-    if supabase is not None:
+    if config.supabase is not None:
         try:
-            supabase.table("users").upsert(payload, on_conflict="username").execute()
+            config.supabase.table("users").upsert(payload, on_conflict="username").execute()
         except Exception as e:
             print(f"Supabase upsert_user error: {e}")
-
 
 def create_user(username, password_hash, role="user", public_key=None,
                 encrypted_private_key=None, private_key_salt=None):
     upsert_user(username, password_hash, role, public_key, encrypted_private_key, private_key_salt)
 
-
 def get_user(username):
-    if supabase is None:
+    if config.supabase is None:
         return None
     try:
-        res = supabase.table("users").select("*").eq("username", username).limit(1).execute()
+        res = config.supabase.table("users").select("*").eq("username", username).limit(1).execute()
         return res.data[0] if res.data else None
     except Exception as e:
         print(f"Supabase get_user error: {e}")
         return None
 
-
 def list_users():
-    if supabase is None:
+    if config.supabase is None:
         return {}
     try:
         res = (
-            supabase.table("users")
+            config.supabase.table("users")
             .select("username, password_hash")
             .neq("username", ADMIN_USER)
             .order("username")
@@ -63,12 +60,11 @@ def list_users():
         print(f"Supabase list_users error: {e}")
         return {}
 
-
 def update_user_keys(username, public_key, encrypted_private_key, private_key_salt):
-    if supabase is None:
+    if config.supabase is None:
         return
     try:
-        supabase.table("users").update({
+        config.supabase.table("users").update({
             "public_key": public_key,
             "encrypted_private_key": encrypted_private_key,
             "private_key_salt": private_key_salt,
@@ -77,11 +73,10 @@ def update_user_keys(username, public_key, encrypted_private_key, private_key_sa
     except Exception as e:
         print(f"Supabase update_user_keys error: {e}")
 
-
 def delete_user(username):
-    if supabase is None:
+    if config.supabase is None:
         return
     try:
-        supabase.table("users").delete().eq("username", username).execute()
+        config.supabase.table("users").delete().eq("username", username).execute()
     except Exception as e:
         print(f"Supabase delete_user error: {e}")

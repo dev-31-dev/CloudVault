@@ -8,35 +8,39 @@ from Crypto.Protocol.KDF import scrypt
 from Crypto.PublicKey import RSA
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.Random import get_random_bytes
-from config import users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES
+import config
+from config import USERS_DIR as users_dir, CACHE_DIR as cache_dir, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES
 from app.models import *
 from app.services.file_ops import get_file_hash, get_file_extension, format_file_size
 
+def _supabase():
+    return getattr(config, 'supabase', None)
+
+def _s3():
+    return getattr(config, 'config.s3_client', None)
 
 def b2_download_bytes(b2_key):
     """Download a file from B2 and return its bytes, or None on failure."""
-    if not s3_client:
+    if not config.s3_client:
         return None
     try:
-        response = s3_client.get_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
+        response = config.s3_client.get_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
         return response['Body'].read()
     except Exception as e:
         print(f"B2 download failed for {b2_key}: {e}")
         return None
 
-
 def b2_delete_object(b2_key):
     """Delete a file from B2. Returns True on success."""
-    if not s3_client:
+    if not config.s3_client:
         return False
     try:
-        s3_client.delete_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
+        config.s3_client.delete_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
         print(f"Deleted from B2: {b2_key}")
         return True
     except Exception as e:
         print(f"B2 delete failed for {b2_key}: {e}")
         return False
-
 
 def get_encrypted_file_bytes(file_row):
     enc_bytes = None
@@ -47,7 +51,7 @@ def get_encrypted_file_bytes(file_row):
         with open(enc_path, "rb") as f:
             enc_bytes = f.read()
         source = "local"
-    elif s3_client and file_row["b2_key"]:
+    elif config.s3_client and file_row["b2_key"]:
         enc_bytes = b2_download_bytes(file_row["b2_key"])
         source = "bucket" if enc_bytes else None
         if enc_bytes and enc_path:
@@ -56,7 +60,6 @@ def get_encrypted_file_bytes(file_row):
                 f.write(enc_bytes)
 
     return enc_bytes, source
-
 
 def get_folder_stats(username, enc_dir):
     """Get total size and count of files (including B2)"""
@@ -73,12 +76,12 @@ def get_folder_stats(username, enc_dir):
             if os.path.isfile(fp) and f.endswith('.e'):
                 files_by_key[f.replace('.e', '')] = os.path.getsize(fp)
 
-    if s3_client:
+    if config.s3_client:
         prefix = f"{username}/encrypted/"
         if current_folder:
             prefix += f"{current_folder}/"
         try:
-            response = s3_client.list_objects_v2(Bucket=B2_BUCKET_NAME, Prefix=prefix, Delimiter='/')
+            response = config.s3_client.list_objects_v2(Bucket=B2_BUCKET_NAME, Prefix=prefix, Delimiter='/')
             for obj in response.get('Contents', []):
                 key = obj['Key']
                 if not key.endswith('.e'):
@@ -97,7 +100,6 @@ def get_folder_stats(username, enc_dir):
         total_size /= 1024
     return file_count, f"{total_size:.1f} TB"
 
-
 def get_user_storage_usage(username, limit_bytes=USER_STORAGE_LIMIT_BYTES):
     """Get recursive encrypted storage usage for one user, merging local and B2 copies."""
     files_by_key = _list_local_user_storage(username)
@@ -105,11 +107,9 @@ def get_user_storage_usage(username, limit_bytes=USER_STORAGE_LIMIT_BYTES):
         files_by_key.setdefault(rel_path, size)
     return _build_usage_payload(sum(files_by_key.values()), len(files_by_key), limit_bytes)
 
-
 def get_egress_usage(username=None):
     """Transfer event logging was SQLite-only; no Supabase table exists for it."""
     return None
-
 
 def get_upload_storage_delta(username, files, current_folder):
     """Return encrypted-at-rest bytes that would be added by this upload batch."""
@@ -138,7 +138,6 @@ def get_upload_storage_delta(username, files, current_folder):
         upload_bytes += file_size + 32
 
     return max(upload_bytes - replaced_bytes, 0)
-
 
 def get_user_sync_status(username):
     """Compare local and B2 files to show sync status for the Cloud segment."""
@@ -190,35 +189,33 @@ def get_user_sync_status(username):
         'cloud_only_count': cloud_only_count,
         'synced_count': synced_count,
         'total_count': len(result),
-        'b2_connected': s3_client is not None,
+        'b2_connected': config.s3_client is not None,
     }
-
 
 def upload_cache_to_b2(cache_filename):
     """Upload a cached preview file to B2"""
-    if not s3_client:
+    if not config.s3_client:
         return
     local_path = os.path.join(cache_dir, cache_filename)
     if not os.path.exists(local_path):
         return
     b2_key = f"cache/{cache_filename}"
     try:
-        s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
+        config.s3_client.upload_file(local_path, B2_BUCKET_NAME, b2_key)
         print(f"Uploaded preview to B2: {cache_filename}")
     except Exception as e:
         print(f"Failed to upload preview to B2: {e}")
 
-
 def download_cache_from_b2(cache_filename):
     """Download a cached preview file from B2"""
-    if not s3_client:
+    if not config.s3_client:
         return False
     local_path = os.path.join(cache_dir, cache_filename)
     if os.path.exists(local_path):
         return True
     b2_key = f"cache/{cache_filename}"
     try:
-        response = s3_client.get_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
+        response = config.s3_client.get_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
         os.makedirs(cache_dir, exist_ok=True)
         with open(local_path, 'wb') as f:
             f.write(response['Body'].read())
@@ -227,14 +224,13 @@ def download_cache_from_b2(cache_filename):
     except Exception:
         return False
 
-
 def _list_b2_user_storage(username):
     files_by_key = {}
-    if not s3_client:
+    if not config.s3_client:
         return files_by_key
     prefix = f"{username}/encrypted/"
     try:
-        paginator = s3_client.get_paginator('list_objects_v2')
+        paginator = config.s3_client.get_paginator('list_objects_v2')
         for page in paginator.paginate(Bucket=B2_BUCKET_NAME, Prefix=prefix):
             for obj in page.get('Contents', []):
                 key = obj['Key']
@@ -245,7 +241,6 @@ def _list_b2_user_storage(username):
     except Exception as e:
         print(f"B2 user usage failed for {username}: {e}")
     return files_by_key
-
 
 def _list_local_user_storage(username):
     files_by_key = {}
@@ -263,7 +258,6 @@ def _list_local_user_storage(username):
             files_by_key[rel_path] = os.path.getsize(local_path)
     return files_by_key
 
-
 def format_file_size_precise(size_bytes):
     """Convert bytes to human readable format with two decimal places."""
     size_bytes = float(size_bytes or 0)
@@ -273,12 +267,10 @@ def format_file_size_precise(size_bytes):
         size_bytes /= 1024
     return f"{size_bytes:.2f} TB"
 
-
 def _storage_percent(used_bytes, limit_bytes):
     if not limit_bytes:
         return 0
     return round(min((used_bytes / limit_bytes) * 100, 100), 1)
-
 
 def _quota_status(used_bytes, limit_bytes):
     if used_bytes >= limit_bytes:
@@ -286,7 +278,6 @@ def _quota_status(used_bytes, limit_bytes):
     if used_bytes >= limit_bytes * 0.9:
         return "warning"
     return "ok"
-
 
 def _build_usage_payload(used_bytes, file_count, limit_bytes):
     remaining_bytes = max(limit_bytes - used_bytes, 0)

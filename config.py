@@ -1,71 +1,57 @@
+"""
+config.py — pure settings module.
+
+No framework objects are created here.  All clients (Supabase, S3/B2)
+are initialised in app/core/dependencies.py so that they can be
+properly torn down in the FastAPI lifespan context.
+"""
 import os
-from flask import Flask
-from supabase import create_client
-import boto3
-from botocore.config import Config
 from dotenv import load_dotenv
 
 load_dotenv()
 
-ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "change-me")
+ADMIN_USER: str = os.environ.get("ADMIN_USER", "admin")
+ADMIN_PASSWORD: str = os.environ.get("ADMIN_PASSWORD", "change-me")
 
-def parse_size_env(name, default):
-    raw_value = os.environ.get(name)
-    if not raw_value:
+SECRET_KEY: str = os.environ.get("SECRET_KEY", "dev-only-change-me")
+
+def _parse_size(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if not raw:
         return default
     try:
-        return int(raw_value)
+        return int(raw)
     except ValueError:
-        print(f"Invalid {name} value {raw_value!r}; using default.")
+        print(f"Invalid {name}={raw!r}; using default.")
         return default
 
-USER_STORAGE_LIMIT_BYTES = parse_size_env("USER_STORAGE_LIMIT_BYTES", 1024 * 1024 * 1024)
-TOTAL_STORAGE_LIMIT_BYTES = parse_size_env("TOTAL_STORAGE_LIMIT_BYTES", 10 * 1024 * 1024 * 1024)
+USER_STORAGE_LIMIT_BYTES: int  = _parse_size("USER_STORAGE_LIMIT_BYTES",  1 * 1024 ** 3)   
+TOTAL_STORAGE_LIMIT_BYTES: int = _parse_size("TOTAL_STORAGE_LIMIT_BYTES", 10 * 1024 ** 3)  
 
-app_dir = os.path.dirname(os.path.abspath(__file__))
+APP_DIR: str = os.path.dirname(os.path.abspath(__file__))
 
-data_dir = os.environ.get("DATA_DIR")
-if not data_dir:
-    data_dir = "/app/Local_Server" if os.path.exists("/app") else os.path.join(app_dir, "local_data")
+DATA_DIR: str = os.environ.get("DATA_DIR") or (
+    "/app/Local_Server" if os.path.exists("/app") else os.path.join(APP_DIR, "local_data")
+)
 
-template_dir = os.path.join(app_dir, "templates")
-static_dir = os.path.join(app_dir, "static")
-app = Flask(__name__, template_folder=template_dir, static_folder=static_dir)
-app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
+USERS_DIR: str  = os.path.join(DATA_DIR, "users")
+CACHE_DIR: str  = os.path.join(DATA_DIR, "cache")
+TEMPLATE_DIR: str = os.path.join(APP_DIR, "templates")
+STATIC_DIR: str   = os.path.join(APP_DIR, "static")
 
-users_dir = os.path.join(data_dir, "users")
-os.makedirs(users_dir, exist_ok=True)
+os.makedirs(USERS_DIR, exist_ok=True)
+os.makedirs(CACHE_DIR, exist_ok=True)
 
-cache_dir = os.path.join(data_dir, "cache")
-os.makedirs(cache_dir, exist_ok=True)
-
-SUPABASE_URL = os.environ.get("SUPABASE_URL")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
-
+SUPABASE_URL: str = os.environ.get("SUPABASE_URL", "")
+SUPABASE_KEY: str = os.environ.get("SUPABASE_KEY", "")
 supabase = None
-if SUPABASE_URL and SUPABASE_KEY and SUPABASE_URL != "your_project_url_here":
-    try:
-        supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
-        print("Supabase client successfully initialized.")
-    except Exception as e:
-        print(f"Failed to initialize Supabase: {e}")
 
-B2_ENDPOINT = os.environ.get("B2_ENDPOINT")
-B2_KEY_ID = os.environ.get("B2_KEY_ID")
-B2_APPLICATION_KEY = os.environ.get("B2_APPLICATION_KEY")
-B2_BUCKET_NAME = os.environ.get("B2_BUCKET_NAME")
-
+B2_ENDPOINT: str         = os.environ.get("B2_ENDPOINT", "")
+B2_KEY_ID: str           = os.environ.get("B2_KEY_ID", "")
+B2_APPLICATION_KEY: str  = os.environ.get("B2_APPLICATION_KEY", "")
+B2_BUCKET_NAME: str      = os.environ.get("B2_BUCKET_NAME", "")
 s3_client = None
-if B2_ENDPOINT and B2_KEY_ID and B2_APPLICATION_KEY and B2_BUCKET_NAME and B2_ENDPOINT != "https://your-endpoint-url-here":
-    try:
-        s3_client = boto3.client(
-            service_name='s3',
-            endpoint_url=B2_ENDPOINT,
-            aws_access_key_id=B2_KEY_ID,
-            aws_secret_access_key=B2_APPLICATION_KEY,
-            config=Config(signature_version='s3v4')
-        )
-        print("B2 client successfully initialized.")
-    except Exception as e:
-        print(f"Failed to initialize B2: {e}")
+
+users_dir   = USERS_DIR
+cache_dir   = CACHE_DIR
+app_dir     = APP_DIR

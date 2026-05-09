@@ -11,11 +11,10 @@ from Crypto.Random import get_random_bytes
 from config import users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES
 from app.models import *
 
-
 def derive_key(username,password):
     return scrypt(password.encode(),username.encode(),32,N=2**14,r=8,p=1)
 
-def encrypt_file(input_path, key, output_path, chunk_size=1024*1024*4):  # 4MB chunks
+def encrypt_file(input_path, key, output_path, chunk_size=1024*1024*4):  
     cipher = AES.new(key, AES.MODE_GCM)
     nonce = cipher.nonce
     with open(input_path, "rb") as fin, open(output_path, "wb") as fout:
@@ -93,7 +92,7 @@ def decrypt_bytes(enc_data: bytes, key: bytes) -> bytes:
     Decrypts bytes produced by encrypt_file (nonce + ciphertext + tag).
     Returns plaintext bytes or raises an exception on auth failure.
     """
-    # small sanity checks
+
     if not enc_data or len(enc_data) < 32:
         raise ValueError("Encrypted data too short")
 
@@ -103,6 +102,6 @@ def decrypt_bytes(enc_data: bytes, key: bytes) -> bytes:
 
     cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
     plaintext = cipher.decrypt(ciphertext)
-    cipher.verify(tag)  # will raise ValueError if auth fails
+    cipher.verify(tag)  
     return plaintext
 

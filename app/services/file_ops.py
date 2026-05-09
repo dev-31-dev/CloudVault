@@ -9,14 +9,14 @@ from Crypto.Protocol.KDF import scrypt
 from Crypto.PublicKey import RSA
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.Random import get_random_bytes
-from config import users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES
+import config
+from config import USERS_DIR as users_dir, CACHE_DIR as cache_dir, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES
 from app.models import *
-
 
 def get_file_hash(username, original_filename):
     """Generate a unique hash for a file based on username and filename"""
     data = f"{username}:{original_filename}".encode()
-    return hashlib.sha256(data).hexdigest()[:16]  # Use first 16 chars
+    return hashlib.sha256(data).hexdigest()[:16]  
 
 def get_file_extension(filename):
     """Extract file extension"""
@@ -94,27 +94,24 @@ def delete_files_helper(username, files_list, current_folder):
     deleted_count = 0
 
     for filename in files_list:
-        # 1. Delete encrypted file from local disk
+
         enc_path = os.path.join(enc_folder, filename + '.e')
         if os.path.exists(enc_path):
             os.remove(enc_path)
             deleted_count += 1
 
-        # 2. Delete from Backblaze B2
-        if s3_client:
+        if config.s3_client:
             b2_key = f"{username}/encrypted/"
             if current_folder:
                 b2_key += f"{current_folder}/"
             b2_key += f"{filename}.e"
             try:
-                s3_client.delete_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
+                config.s3_client.delete_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
             except Exception as e:
                 print(f"B2 delete failed for {b2_key}: {e}")
 
-        # 3. Remove from database
         db_delete_file(username, filename, current_folder)
 
-        # 4. Remove any cached preview files
         for ext in ["_thumb.jpg.e", "_strip.jpg.e", "_grid.jpg.e", "_preview.mp4.e"]:
             cache_path = os.path.join(cache_dir, filename + ext)
             if os.path.exists(cache_path):
@@ -128,26 +125,25 @@ def delete_files_helper(username, files_list, current_folder):
 def move_files_helper(username, files_list, current_folder, target_folder):
     """Helper to move files between folders"""
     user_folder = os.path.join(users_dir, username)
-    
+
     source_dec_dir = os.path.join(user_folder, "decrypted", current_folder) if current_folder else os.path.join(user_folder, "decrypted")
     target_dec_dir = os.path.join(user_folder, "decrypted", target_folder) if target_folder else os.path.join(user_folder, "decrypted")
     source_enc_dir = os.path.join(user_folder, "encrypted", current_folder) if current_folder else os.path.join(user_folder, "encrypted")
     target_enc_dir = os.path.join(user_folder, "encrypted", target_folder) if target_folder else os.path.join(user_folder, "encrypted")
-    
+
     os.makedirs(target_enc_dir, exist_ok=True)
-    
+
     for filename in files_list:
-        # Move decrypted
+
         source_dec = os.path.join(source_dec_dir, filename)
         target_dec = os.path.join(target_dec_dir, filename)
         if os.path.exists(source_dec):
             shutil.move(source_dec, target_dec)
-        
-        # Move encrypted
+
         source_enc = os.path.join(source_enc_dir, filename + '.e')
         target_enc = os.path.join(target_enc_dir, filename + '.e')
         if os.path.exists(source_enc):
             shutil.move(source_enc, target_enc)
-        
+
         db_move_file(username, filename, current_folder, target_folder)
 

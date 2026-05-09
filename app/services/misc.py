@@ -1,10 +1,10 @@
 from app.services.crypto import *
 from app.services.storage import *
 from app.models import *
-from config import *
+import config
+from config import USERS_DIR as users_dir, CACHE_DIR as cache_dir, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES, ADMIN_USER, ADMIN_PASSWORD
 import os
 from Crypto.Cipher import AES
-
 
 def get_file_key_for_current_user(username, password, stored_name, folder=''):
     folder = folder or ""
@@ -15,7 +15,6 @@ def get_file_key_for_current_user(username, password, stored_name, folder=''):
     if not key_row:
         return None
     return decrypt_file_key_for_user(key_row["encrypted_file_key"], username, password)
-
 
 def get_file_key_with_decryption_log(username, password, stored_name, folder, enc_bytes, source, operation):
     """
@@ -42,9 +41,9 @@ def get_file_key_with_decryption_log(username, password, stored_name, folder, en
             is not None
         )
 
-    if s3_client is not None and b2_key:
+    if config.s3_client is not None and b2_key:
         try:
-            b2_head = s3_client.head_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
+            b2_head = config.s3_client.head_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
             b2_object_size = b2_head.get("ContentLength")
         except Exception as e:
             b2_object_size = "unknown"
@@ -101,7 +100,6 @@ def get_file_key_with_decryption_log(username, password, stored_name, folder, en
         )
         return None, file_row, "rsa_unwrap_failed"
 
-
 def save_e2ee_file_record(username, stored_name, original_name, folder, enc_path, b2_key, file_key, preview_ext=None):
     size_bytes = os.path.getsize(enc_path) if enc_path and os.path.exists(enc_path) else 0
     file_id = upsert_file(
@@ -119,7 +117,6 @@ def save_e2ee_file_record(username, stored_name, original_name, folder, enc_path
     encrypted_file_key = encrypt_file_key_for_user(file_key, username)
     upsert_file_key(username, stored_name, folder or "", username, encrypted_file_key, "owner")
     return file_id
-
 
 def decrypt_file(input_path, key, output_path, chunk_size=1024 * 1024 * 4):
     with open(input_path, "rb") as fin:
@@ -141,7 +138,6 @@ def decrypt_file(input_path, key, output_path, chunk_size=1024 * 1024 * 4):
         tag = fin.read(16)
         cipher.verify(tag)
 
-
 def cleanup_partial_encryptions(username, users_dir):
     """
     Clean up any .partial files from interrupted encryption.
@@ -162,7 +158,6 @@ def cleanup_partial_encryptions(username, users_dir):
             print(f"Cleaned up partial encryption: {partial_path}")
         except Exception as e:
             print(f"Failed to clean up {partial_path}: {e}")
-
 
 def verify_and_cleanup_on_login(username, key, users_dir):
     """
@@ -200,12 +195,10 @@ def verify_and_cleanup_on_login(username, key, users_dir):
                         except Exception as e:
                             print(f"Login cleanup failed for {dec_path}: {e}")
 
-
 def get_user_path(username, filetype, folder=''):
     """Get user folder path with optional subfolder"""
     base = os.path.join(users_dir, username, filetype)
     return os.path.join(base, folder) if folder else base
-
 
 def format_file_size_precise(size_bytes):
     """Convert bytes to human readable format with two decimal places."""
@@ -216,12 +209,10 @@ def format_file_size_precise(size_bytes):
         size_bytes /= 1024
     return f"{size_bytes:.2f} TB"
 
-
 def _storage_percent(used_bytes, limit_bytes):
     if not limit_bytes:
         return 0
     return round(min((used_bytes / limit_bytes) * 100, 100), 1)
-
 
 def _quota_status(used_bytes, limit_bytes):
     if used_bytes >= limit_bytes:
@@ -229,7 +220,6 @@ def _quota_status(used_bytes, limit_bytes):
     if used_bytes >= limit_bytes * 0.9:
         return "warning"
     return "ok"
-
 
 def _build_usage_payload(used_bytes, file_count, limit_bytes):
     remaining_bytes = max(limit_bytes - used_bytes, 0)
@@ -244,7 +234,6 @@ def _build_usage_payload(used_bytes, file_count, limit_bytes):
         'pct': _storage_percent(used_bytes, limit_bytes),
         'status': _quota_status(used_bytes, limit_bytes),
     }
-
 
 def get_all_users_storage_usage(users):
     """Get storage usage for all registered users plus aggregate totals."""
@@ -264,18 +253,17 @@ def get_all_users_storage_usage(users):
         'per_user_limit': format_file_size_precise(USER_STORAGE_LIMIT_BYTES),
     }
 
-
 def get_bucket_usage():
     """
     Get bucket storage usage by listing all objects.
     Returns usage stats against Backblaze free tier limits.
     """
     FREE_STORAGE_BYTES = TOTAL_STORAGE_LIMIT_BYTES
-    FREE_EGRESS_BYTES = 1 * 1024 * 1024 * 1024  # 1 GB/day
-    FREE_CLASS_B = 2500    # downloads/day
-    FREE_CLASS_C = 2500    # list/info operations/day
+    FREE_EGRESS_BYTES = 1 * 1024 * 1024 * 1024  
+    FREE_CLASS_B = 2500    
+    FREE_CLASS_C = 2500    
 
-    if not s3_client:
+    if not config.s3_client:
         return None
 
     total_size = 0
@@ -283,7 +271,7 @@ def get_bucket_usage():
     user_sizes = {}
 
     try:
-        paginator = s3_client.get_paginator('list_objects_v2')
+        paginator = config.s3_client.get_paginator('list_objects_v2')
         for page in paginator.paginate(Bucket=B2_BUCKET_NAME):
             for obj in page.get('Contents', []):
                 total_size += obj['Size']
@@ -328,10 +316,9 @@ def get_bucket_usage():
         'users': user_breakdown
     }
 
-
 def pull_single_file_from_b2(username, rel_key):
     """Pull a single file from B2 to local storage."""
-    if not s3_client:
+    if not config.s3_client:
         return False, "B2 not configured"
 
     b2_key = f"{username}/encrypted/{rel_key}"
@@ -348,10 +335,9 @@ def pull_single_file_from_b2(username, rel_key):
 
     return True, "Downloaded to local"
 
-
 def delete_single_file_from_b2(username, rel_key):
     """Delete a single file from B2 only (keep local copy)."""
-    if not s3_client:
+    if not config.s3_client:
         return False, "B2 not configured"
 
     b2_key = f"{username}/encrypted/{rel_key}"

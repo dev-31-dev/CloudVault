@@ -1,13 +1,11 @@
-
 services:
   web:
     build: .
     ports:
-      - "5000:5000"
+      - "8000:8000"
     volumes:
       - ./local_data:/app/Local_Server
     environment:
-      - FLASK_APP=run.py
       - DATA_DIR=/app/Local_Server
       - SECRET_KEY=${SECRET_KEY:-dev-only-change-me}
       - ADMIN_USER=${ADMIN_USER:-admin}
@@ -18,3 +16,5 @@ services:
       - B2_KEY_ID=${B2_KEY_ID:-}
       - B2_APPLICATION_KEY=${B2_APPLICATION_KEY:-}
       - B2_BUCKET_NAME=${B2_BUCKET_NAME:-}
+      - USER_STORAGE_LIMIT_BYTES=${USER_STORAGE_LIMIT_BYTES:-}
+      - TOTAL_STORAGE_LIMIT_BYTES=${TOTAL_STORAGE_LIMIT_BYTES:-}
