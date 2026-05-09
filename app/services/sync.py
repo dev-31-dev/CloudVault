@@ -1,138 +1,16 @@
 import os
-import hashlib
-import re
-import base64
-from datetime import datetime, timedelta, timezone
-from Crypto.Cipher import AES
-from Crypto.Protocol.KDF import scrypt
-from Crypto.PublicKey import RSA
-from Crypto.Cipher import PKCS1_OAEP
-from Crypto.Random import get_random_bytes
-from config import users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES
-from app.models import *
-
-
-def sync_users_from_supabase():
-    """Mirror Supabase users into local SQLite before syncing FK-dependent rows."""
-    if supabase is None:
-        return 0
-
-    response = supabase.table('users').select('*').execute()
-    synced = 0
-    for user in response.data:
-        username = user.get('username')
-        password_hash = user.get('password_hash')
-        if not username or not password_hash:
-            print(f"Skipping Supabase user with missing username/password_hash: {user}")
-            continue
-        try:
-            upsert_user(
-                username,
-                password_hash,
-                user.get("role", "user"),
-                user.get("public_key"),
-                user.get("encrypted_private_key"),
-                user.get("private_key_salt"),
-                sync_remote=False,
-            )
-            synced += 1
-        except Exception as e:
-            print(f"Skipping Supabase user {username}: {e}")
-    return synced
+from config import users_dir, cache_dir, supabase, s3_client, B2_BUCKET_NAME
+from app.models import list_users, upsert_user
 
 
 def load_users():
-    users = {}
+    """Return {username: {"password": hash}} dict sourced from Supabase."""
     try:
-        users = list_users()
+        return list_users()
     except Exception as e:
-        print(f"SQLite load users error: {e}")
+        print(f"Supabase load_users error: {e}")
+        return {}
 
-    if supabase is not None:
-        try:
-            sync_users_from_supabase()
-            response = supabase.table('users').select('*').execute()
-            for user in response.data:
-                username = user['username']
-                password_hash = user['password_hash']
-                users[username] = {"password": password_hash}
-            return users
-        except Exception as e:
-            print(f"Supabase load error: {e}")
-
-    return users
-
-def load_database_from_supabase():
-    if supabase is None:
-        return
-    try:
-        print("Syncing database from Supabase...")
-        # 1. Sync Users first. Files have a foreign key to users(username).
-        user_count = sync_users_from_supabase()
-        print(f"Supabase user sync complete: {user_count} users mirrored.")
-
-        # 2. Sync Files
-        files_res = supabase.table('files').select('*').execute()
-        file_count = 0
-        for f in files_res.data:
-            try:
-                from app.models import upsert_file
-                upsert_file(f['owner_username'], f['stored_name'], f['original_name'], f['folder'], f['size_bytes'], f['mime_type'], f['encrypted_path'], f['b2_key'], f['encryption_version'])
-                file_count += 1
-            except Exception as e:
-                print(f"Skipping file {f.get('stored_name')} owner={f.get('owner_username')}: {e}")
-        print(f"Supabase file sync complete: {file_count} files mirrored.")
-        
-        # 3. Sync File Keys after files exist locally.
-        keys_res = supabase.table('file_keys_sync').select('*').execute()
-        key_count = 0
-        for k in keys_res.data:
-            try:
-                from app.models import get_file, upsert_file_key
-                row = get_file(k['owner_username'], k['stored_name'], k['folder'])
-                if row:
-                    upsert_file_key(row['id'], k['username'], k['encrypted_file_key'], k['access_role'])
-                    key_count += 1
-                else:
-                    print(f"Skipping key without local file {k['stored_name']} owner={k['owner_username']} folder={k.get('folder', '')!r}")
-            except Exception as e:
-                print(f"Skipping orphaned key {k['stored_name']}: {e}")
-        print(f"Supabase file key sync complete: {key_count} keys mirrored.")
-                
-        # 4. Sync Share Links. This table is optional for older Supabase setups.
-        try:
-            shares_res = supabase.table('share_links_sync').select('*').execute()
-        except Exception as e:
-            print(f"Skipping Supabase share link sync: {e}")
-            shares_res = None
-
-        if shares_res:
-            for s in shares_res.data:
-                try:
-                    from app.models import get_file, create_share_link, get_share_link
-                    row = get_file(s['owner_username'], s['stored_name'], s['folder'])
-                    if row and not get_share_link(s['token']):
-                        create_share_link(row['id'], s['owner_username'], s['token'], s['url_secret'],
-                                          s['encrypted_share_key'], s['expires_at'], s['max_views'], sync_remote=False)
-                        # If it was revoked or had views, update it
-                        with get_db() as conn:
-                            conn.execute("UPDATE share_links SET view_count = ?, download_count = ?, revoked = ? WHERE token = ?",
-                                         (s['view_count'], s['download_count'], s['revoked'], s['token']))
-                except Exception as e:
-                    print(f"Skipping orphaned share link {s['token']}: {e}")
-                
-        print("Supabase database sync complete.")
-    except Exception as e:
-        print(f"Error syncing from Supabase: {e}")
-
-def save_users(users):
-    try:
-        for username, data in users.items():
-            password_hash = data.get("password")
-            if password_hash:
-                upsert_user(username, password_hash)
-    except Exception as e:
-        print(f"SQLite save users error: {e}")
 
 def sync_user_to_b2(username):
     """Sync a single user's local encrypted files to B2."""
@@ -178,6 +56,7 @@ def sync_user_to_b2(username):
 
     return {"uploaded": uploaded, "skipped": skipped, "errors": len(errors)}
 
+
 def push_single_file_to_b2(username, rel_key):
     """Push a single local file to B2 by its relative key."""
     if not s3_client:
@@ -196,12 +75,9 @@ def push_single_file_to_b2(username, rel_key):
         return False, str(e)
 
 
-
 def sync_local_to_b2():
     """
     Sync all local encrypted files and cache previews to B2.
-    Refreshes encrypted user files from local storage so object bytes stay
-    aligned with the locally stored file-key metadata.
     Returns a dict with sync stats.
     """
     if not s3_client:
@@ -235,7 +111,6 @@ def sync_local_to_b2():
                         continue
 
                     local_path = os.path.join(root, filename)
-                    # Build the B2 key: username/encrypted/[subfolder/]filename
                     rel_path = os.path.relpath(root, user_enc_dir)
                     if rel_path == '.':
                         b2_key = f"{username}/encrypted/{filename}"
@@ -276,7 +151,7 @@ def sync_local_to_b2():
         "uploaded": uploaded,
         "skipped": skipped,
         "errors": len(errors),
-        "error_details": errors[:10]  # Cap at 10 for readability
+        "error_details": errors[:10],
     }
     print(f"Sync complete: {uploaded} uploaded, {skipped} already in bucket, {len(errors)} errors")
     return result

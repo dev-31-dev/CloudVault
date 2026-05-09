@@ -2,117 +2,224 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Viewing File</title>
+  <title>CloudVault Viewer</title>
   <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
     body {
-      margin: 0;
-      padding: 0;
       background: #0f172a;
       color: #f8fafc;
-      font-family: sans-serif;
+      font-family: system-ui, sans-serif;
       display: flex;
       flex-direction: column;
+      min-height: 100vh;
+    }
+
+    /* Top bar */
+    #viewer-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 20px;
+      background: rgba(255,255,255,0.05);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      flex-shrink: 0;
+    }
+    #viewer-bar a {
+      color: #ff784b;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    #viewer-bar a:hover { text-decoration: underline; }
+    #viewer-filename {
+      flex: 1;
+      font-size: 14px;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #download-btn {
+      border: 1px solid #ff784b;
+      background: transparent;
+      color: #ff784b;
+      border-radius: 20px;
+      padding: 7px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    #download-btn:hover { background: #ff784b; color: white; }
+
+    /* Media area */
+    #media-wrap {
+      flex: 1;
+      display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 100vh;
+      padding: 20px;
     }
     #media-container {
       max-width: 100%;
-      max-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
     }
-    img, video {
+    #media-container img,
+    #media-container video {
       max-width: 100%;
-      max-height: 100vh;
+      max-height: calc(100vh - 100px);
       object-fit: contain;
+      border-radius: 8px;
     }
     #status {
-      font-size: 18px;
-      margin: 20px;
+      font-size: 16px;
+      color: #94a3b8;
+      text-align: center;
+      padding: 20px;
     }
+
+    /* Watermark canvas — positions over the entire viewport */
+    #sp-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      pointer-events: none;
+      width: 100vw;
+      height: 100vh;
+    }
+    body.sp-active #sp-overlay { display: block; }
+    body.sp-active #media-container img,
+    body.sp-active #media-container video {
+      -webkit-touch-callout: none;
+    }
+    /* Badge in the top bar indicating watermark is active */
+    .sp-badge {
+      display: none;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 20px;
+      background: rgba(255,120,75,0.15);
+      border: 1px solid rgba(255,120,75,0.4);
+      color: #ff784b;
+      letter-spacing: 0.04em;
+    }
+    body.sp-active .sp-badge { display: inline-flex; align-items: center; gap: 5px; }
   </style>
 </head>
 <body>
-  <div id="status">Authenticating...</div>
-  <div id="media-container"></div>
+  <div id="viewer-bar">
+    <a href="javascript:history.back()">&#8592; Back</a>
+    <span id="viewer-filename">Loading&hellip;</span>
+    <span class="sp-badge" title="This link has a visible identity watermark. Any screenshot is traceable.">&#128274; Watermarked</span>
+    {% if filename and filename != 'None' %}
+    <a id="download-btn" href="{{ url_for('download_file', filetype='file', filename=filename) }}?folder={{ folder }}">Download</a>
+    {% endif %}
+  </div>
+
+  <!-- Watermark canvas overlay (sp-active only) -->
+  <canvas id="sp-overlay" aria-hidden="true"></canvas>
+
+  <div id="media-wrap">
+    <div id="status">Authenticating&hellip;</div>
+    <div id="media-container"></div>
+  </div>
 
   <script>
     async function loadFile() {
-      const filename = "{{ filename }}";
-      const folder = "{{ folder }}";
-      const shareToken = "{{ share_token }}";
+      const filename    = "{{ filename }}";
+      const folder      = "{{ folder }}";
+      const shareToken  = "{{ share_token }}";
       const shareSecret = "{{ share_secret }}";
-      
+
       const statusDiv = document.getElementById('status');
       const container = document.getElementById('media-container');
+      const fileLabel = document.getElementById('viewer-filename');
+
+      // sp-active: apply forensic canvas watermark so any screenshot is traceable
+      const isProtected = shareToken && shareToken.endsWith('_sp');
+      if (isProtected) {
+        document.body.classList.add('sp-active');
+        renderWatermark('{{ session_username | default("") }}');
+      }
 
       try {
-        statusDiv.innerText = "Authenticating and fetching key...";
+        statusDiv.innerText = "Authenticating and fetching key\u2026";
         let authRes;
         if (shareToken && shareToken !== "None" && shareToken !== "") {
           authRes = await fetch(`/api/share_auth/${shareToken}?key=${encodeURIComponent(shareSecret)}`);
         } else {
           authRes = await fetch(`/api/file_auth/${filename}?folder=${encodeURIComponent(folder)}`);
         }
-        if (!authRes.ok) throw new Error(`Auth failed with status ${authRes.status}: ${await authRes.text()}`);
+        if (!authRes.ok) throw new Error(`Auth failed (${authRes.status}): ${await authRes.text()}`);
         const authData = await authRes.json();
 
-        statusDiv.innerText = "Downloading encrypted file...";
+        fileLabel.textContent = authData.original_name || filename;
+        document.title = (authData.original_name || filename) + ' \u2014 CloudVault';
+
+        statusDiv.innerText = "Downloading encrypted file\u2026";
         const fileRes = await fetch(authData.url);
-        if (!fileRes.ok) throw new Error(`File fetch failed with status ${fileRes.status}: ${await fileRes.text()}`);
+        if (!fileRes.ok) throw new Error(`File fetch failed (${fileRes.status})`);
         const encBuffer = await fileRes.arrayBuffer();
 
-        statusDiv.innerText = "Decrypting client-side...";
-        const keyBytes = new Uint8Array(authData.key.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
-        const encBytes = new Uint8Array(encBuffer);
+        statusDiv.innerText = "Decrypting client-side\u2026";
+        const keyBytes   = new Uint8Array(authData.key.match(/.{1,2}/g).map(b => parseInt(b, 16)));
+        const encBytes   = new Uint8Array(encBuffer);
 
         if (encBytes.length < 32) throw new Error("File too short to be valid encrypted data");
 
-        const nonce = encBytes.slice(0, 16);
-        const tag = encBytes.slice(encBytes.length - 16);
+        const nonce      = encBytes.slice(0, 16);
+        const tag        = encBytes.slice(encBytes.length - 16);
         const ciphertext = encBytes.slice(16, encBytes.length - 16);
 
-        // AES-GCM in Web Crypto API requires ciphertext and tag to be concatenated
-        const combinedCiphertext = new Uint8Array(ciphertext.length + tag.length);
-        combinedCiphertext.set(ciphertext, 0);
-        combinedCiphertext.set(tag, ciphertext.length);
+        // AES-GCM: Web Crypto expects ciphertext + tag concatenated
+        const combined = new Uint8Array(ciphertext.length + tag.length);
+        combined.set(ciphertext, 0);
+        combined.set(tag, ciphertext.length);
 
-        const cryptoKey = await window.crypto.subtle.importKey(
-          'raw', keyBytes, {name: 'AES-GCM'}, false, ['decrypt']
+        const cryptoKey = await crypto.subtle.importKey(
+          'raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']
         );
-
-        const plaintextBuffer = await window.crypto.subtle.decrypt(
-          {name: 'AES-GCM', iv: nonce, tagLength: 128},
+        const plain = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: nonce, tagLength: 128 },
           cryptoKey,
-          combinedCiphertext
+          combined
         );
 
-        const blob = new Blob([plaintextBuffer], {type: authData.mime});
-        const url = URL.createObjectURL(blob);
-
+        const blob = new Blob([plain], { type: authData.mime });
+        const url  = URL.createObjectURL(blob);
         statusDiv.style.display = 'none';
+
+        const isOwned = document.body.classList.contains('sp-active');
 
         if (authData.mime.startsWith('image/')) {
           const img = document.createElement('img');
           img.src = url;
+          if (isOwned) img.addEventListener('contextmenu', e => e.preventDefault());
           container.appendChild(img);
+
         } else if (authData.mime.startsWith('video/')) {
           const video = document.createElement('video');
           video.controls = true;
           video.autoplay = true;
           video.src = url;
+          if (isOwned) video.addEventListener('contextmenu', e => e.preventDefault());
           container.appendChild(video);
+
         } else if (authData.mime.startsWith('audio/')) {
           const audio = document.createElement('audio');
           audio.controls = true;
           audio.autoplay = true;
           audio.src = url;
           container.appendChild(audio);
+
         } else {
           statusDiv.style.display = 'block';
-          statusDiv.innerText = "File decrypted successfully. Downloading...";
+          statusDiv.innerText = "Decrypted. Starting download\u2026";
           const a = document.createElement('a');
           a.href = url;
           a.download = authData.original_name;
@@ -123,6 +230,50 @@
         console.error(err);
         statusDiv.innerText = "Error: " + err.message;
       }
+    }
+
+    /**
+     * renderWatermark(label)
+     * Draws the viewer’s identity as a repeating diagonal text pattern
+     * on the #sp-overlay canvas. Survives any screen recording or
+     * screenshot tool because it’s rendered into the DOM, not via DRM.
+     * The goal is forensic traceability, not prevention.
+     */
+    function renderWatermark(label) {
+      const canvas = document.getElementById('sp-overlay');
+      if (!canvas) return;
+
+      const text = label
+        ? `CloudVault \u00b7 ${label}`
+        : 'CloudVault \u00b7 Protected';
+
+      function draw() {
+        canvas.width  = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        ctx.save();
+        ctx.font        = '14px system-ui, sans-serif';
+        ctx.fillStyle   = 'rgba(255, 255, 255, 0.12)';
+        ctx.textBaseline = 'middle';
+
+        // Tile the watermark text diagonally across the canvas
+        const spacing = 220;
+        ctx.rotate(-Math.PI / 6); // ~30 degrees
+        const diagLen = Math.sqrt(canvas.width ** 2 + canvas.height ** 2);
+
+        for (let y = -diagLen; y < diagLen * 2; y += 80) {
+          for (let x = -diagLen; x < diagLen * 2; x += spacing) {
+            ctx.fillText(text, x, y);
+          }
+        }
+        ctx.restore();
+      }
+
+      draw();
+      // Redraw if viewport resizes (landscape/portrait switch on mobile)
+      window.addEventListener('resize', draw, { passive: true });
     }
 
     window.onload = loadFile;

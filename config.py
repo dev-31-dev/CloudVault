@@ -35,7 +35,6 @@ app = Flask(__name__, template_folder=template_dir, static_folder=static_dir)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
 
 users_dir = os.path.join(data_dir, "users")
-db_path = os.path.join(data_dir, "vault.db")
 os.makedirs(users_dir, exist_ok=True)
 
 cache_dir = os.path.join(data_dir, "cache")

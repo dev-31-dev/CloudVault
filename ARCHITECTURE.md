@@ -1,51 +1,45 @@
 # Architecture Notes
 
-Secure Vault is split into a small MVC-style Flask app. `run.py` is the entrypoint, `config.py` owns configuration and external clients, and the `app/` package contains the application code.
+SecureVault is a cloud-native file vault designed for high-security storage with End-to-End Encryption (E2EE) properties. It uses **Supabase** as its primary metadata engine and **Backblaze B2** for binary object storage.
 
 ## Layout
 
-- `app/controllers/`: Flask route handlers. These modules register routes for auth/admin, dashboard/cloud actions, file operations, and public shares.
-- `app/models/`: SQLite data-access layer for users, files, wrapped file keys, share links, share events, and transfer events.
-- `app/services/`: Business logic and integrations: encryption, file operations, storage/B2 helpers, preview handling, startup sync, quotas, and cleanup.
-- `templates/`: Jinja pages for login, registration, dashboard, admin, and shared file views.
-- `run.py`: Initializes SQLite, syncs optional Supabase metadata, starts optional B2 background sync, and exposes the Flask `app` for Gunicorn.
+- `app/controllers/`: Flask route handlers. registers routes for auth/admin, dashboard, file operations, and public shares.
+- `app/models/`: Data-access layer for users, files, wrapped file keys, and share links, interacting directly with Supabase.
+- `app/services/`: Business logic and integrations: encryption (Scrypt/AES-GCM), storage/B2 helpers, and preview handling.
+- `templates/`: Jinja pages for login, dashboard, admin, and shared views.
+- `run.py`: The entrypoint that starts the Flask application and background sync.
+
+## Performance: Metadata Caching
+
+To ensure the dashboard loads instantly, SecureVault uses a **Metadata Caching** strategy:
+1.  **Source of Truth**: Supabase stores all metadata (filenames, sizes, folders, and encryption keys).
+2.  **Dashboard Listing**: The dashboard fetches file lists from Supabase in milliseconds, rather than querying the cloud storage API (Backblaze B2), which can take several hundred milliseconds.
+3.  **Preview Mapping**: The `files` table includes a `preview_ext` column. This allows the browser to request the correct thumbnail from the cache/cloud immediately without the server having to "guess" or check B2 for variants.
 
 ## Request Flow
 
-Registration and login are handled in `app/controllers/auth.py`. User rows and encrypted private keys are stored through `app/models/users.py`, while E2EE key generation and unlocking live in `app/services/crypto.py`.
+1.  **Upload**:
+    -   Browser generates a small preview (thumbnail/strip) using Canvas.
+    -   File is encrypted with a random AES-GCM key.
+    -   Encrypted file and preview are uploaded to B2.
+    -   Metadata and the wrapped AES key (wrapped with the user's RSA public key) are saved to Supabase.
+2.  **Dashboard**:
+    -   Flask queries Supabase for files in the current folder.
+    -   UI renders immediately. Previews load asynchronously from the `/cache/` route.
+3.  **View/Download**:
+    -   Flask fetches the encrypted object from B2.
+    -   Flask unwraps the AES key using the user's session-stored private key.
+    -   File is decrypted and served to the user.
 
-Dashboard uploads are handled in `app/controllers/dashboard.py`. Each upload is encrypted with a random per-file AES key, uploaded to B2 when configured, then recorded through `save_e2ee_file_record()` in `app/services/misc.py`. Browser-generated previews are handled by `app/services/previews.py`.
+## Security Model
 
-File view/download/delete/move routes live in `app/controllers/files.py`. Shared behavior such as filename hashing, MIME detection, folder moves, deletes, and dashboard file listing lives in `app/services/file_ops.py`. Encrypted object loading and B2 helpers live in `app/services/storage.py`.
-
-Public share routes live in `app/controllers/shares.py`. Share metadata is stored in `app/models/shares.py`, and shared file keys are wrapped with link secrets through `app/services/crypto.py`.
+- **Encryption at Rest**: All files are AES-GCM encrypted before storage.
+- **Key Wrapping**: Per-file keys are wrapped using RSA-2048. The user's private key is itself encrypted with their password using **Scrypt**.
+- **Privacy**: The server handles decryption during an active session. For public shares, the key is wrapped with a random link secret.
 
 ## Storage Model
 
-Local encrypted files are stored under `DATA_DIR/users/<username>/encrypted`. SQLite metadata is stored at `DATA_DIR/vault.db`. Optional B2 storage receives encrypted `.e` objects only. Optional Supabase sync mirrors users, file metadata, wrapped file keys, and share links; run `supabase_schema.sql` before enabling it.
-
-## Supabase Metadata Sync
-
-Supabase is an optional remote metadata mirror. It is useful on Render because the local filesystem can be ephemeral across deploys and instances. The Flask server still keeps SQLite as its local working database, then syncs metadata from Supabase at startup and writes changes back during normal actions.
-
-Required Supabase tables:
-
-- `public.users`: username, password hash, role, public key, encrypted private key, and timestamps. The key columns are required so the same account can decrypt files from another device or Render instance.
-- `public.files`: owner, stored filename, original filename, folder, encrypted size, MIME/extension metadata, local encrypted path, B2 object key, encryption version, and timestamps.
-- `public.file_keys_sync`: per-file wrapped AES keys keyed by owner, folder, stored filename, and username.
-- `public.share_links_sync`: public share-link metadata, link secret wrapping, expiry, counters, and revoke state.
-
-Run `supabase_schema.sql` in the Supabase SQL editor to create or migrate those tables. The README includes the same SQL inline for easy copy-paste. The application expects `SUPABASE_URL` and `SUPABASE_KEY` to be server-side environment variables only; do not expose that key in frontend code.
-
-Startup behavior:
-
-1. `run.py` calls `init_db()` to ensure local SQLite tables exist.
-2. `load_database_from_supabase()` mirrors `public.files`, `public.file_keys_sync`, and optional `public.share_links_sync` into SQLite.
-3. `load_users()` mirrors `public.users` into SQLite when auth routes need the user list.
-4. Normal user, upload, move, delete, and share actions upsert or update the matching Supabase rows.
-
-If `share_links_sync` is absent, startup logs a warning and continues. Missing `users`, `files`, or `file_keys_sync` will prevent full cross-device metadata sync, so those should be created before enabling Supabase in production.
-
-## Security Notes
-
-Files are encrypted with AES-GCM before being stored locally or in B2. Per-file AES keys are wrapped with each user's RSA public key, and private keys are encrypted with the user password. Decryption still happens on the Flask server during an authenticated session, so this is not strict browser-side zero-knowledge E2EE.
+- **Local Storage**: `DATA_DIR/users/<username>/encrypted` is used for ephemeral local storage.
+- **Cloud Storage**: Backblaze B2 stores all `.e` (encrypted) objects.
+- **Database**: Supabase handles all persistent state.

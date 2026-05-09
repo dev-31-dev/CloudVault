@@ -24,7 +24,8 @@ def validate_share_access(token, secret, counter_name):
     if not secret:
         return None, None, "Missing share key", 403
 
-    file_row = get_file_by_id(share["file_id"])
+    # share_links_sync stores owner_username/stored_name/folder directly
+    file_row = get_file(share["owner_username"], share["stored_name"], share.get("folder") or "")
     if not file_row:
         return None, None, "Shared file not found", 404
 
@@ -34,6 +35,7 @@ def validate_share_access(token, secret, counter_name):
         return None, None, "Invalid share key", 403
 
     return share, (file_row, file_key), None, None
+
 
 def make_shared_file_response(file_row, file_key, as_attachment=False):
     enc_bytes, source = get_encrypted_file_bytes(file_row)
@@ -57,6 +59,7 @@ def make_shared_file_response(file_row, file_key, as_attachment=False):
         rv.headers['Accept-Ranges'] = 'bytes'
     return rv, 200, source, len(enc_bytes)
 
+
 def load_shared_file_payload(file_row, file_key):
     enc_bytes, source = get_encrypted_file_bytes(file_row)
     if enc_bytes is None:
@@ -69,6 +72,7 @@ def load_shared_file_payload(file_row, file_key):
         return None, None, source, len(enc_bytes), "Error decrypting file", 500
 
     return decrypted, get_mime_type(file_row["original_name"]), source, len(enc_bytes), None, None
+
 
 @app.route('/share/create/<filename>', methods=['POST'])
 def create_file_share(filename):
@@ -92,19 +96,25 @@ def create_file_share(filename):
             return redirect(url_for('dashboard', folder=folder))
 
         max_visits = parse_optional_positive_int(request.form.get('max_visits'))
+        screenshot_prevention = request.form.get('screenshot_prevention') == '1'
+
         file_key = get_file_key_for_current_user(username, session.get('password', ''), filename, folder)
         if file_key is None:
             flash("Could not create share link: file key was not found.")
             return redirect(url_for('dashboard', folder=folder))
 
         token = secrets.token_urlsafe(24)
+        if screenshot_prevention:
+            token += '_sp'
         secret = secrets.token_urlsafe(32)
         encrypted_share_key = encrypt_file_key_for_share(file_key, token, secret)
-        create_share_link(file_row["id"], username, token, secret, encrypted_share_key,
-                          expires_at, max_visits)
+
+        # Pass owner_username/stored_name/folder directly (no file_id needed)
+        create_share_link(username, filename, folder or "", token, secret,
+                          encrypted_share_key, expires_at, max_visits)
 
         share_url = url_for('shared_file', token=token, key=secret, _external=True)
-        flash("Share link created.")
+        flash("Share link created. Copy it from the Shared section.")
     except ValueError:
         flash("Share link was not created because one of the limits was invalid.")
     except Exception as e:
@@ -112,6 +122,7 @@ def create_file_share(filename):
         flash("Share link could not be created.")
 
     return redirect(url_for('dashboard', folder=folder))
+
 
 @app.route('/share/revoke/<token>', methods=['POST'])
 def revoke_file_share(token):
@@ -123,6 +134,7 @@ def revoke_file_share(token):
     flash("Share link revoked.")
     return redirect(url_for('dashboard', folder=current_folder))
 
+
 @app.route('/share/<token>')
 def shared_file(token):
     secret = request.args.get('key', '')
@@ -130,13 +142,16 @@ def shared_file(token):
     if error:
         return error, status
 
+    viewer_label = session.get('username', 'anonymous')
     return render_template(
         "viewer.html",
         filename=None,
         folder=None,
         share_token=token,
-        share_secret=secret
+        share_secret=secret,
+        session_username=viewer_label
     )
+
 
 @app.route('/api/share_auth/<token>', methods=['GET', 'OPTIONS'])
 def api_share_auth(token):
@@ -154,7 +169,7 @@ def api_share_auth(token):
 
     file_row, file_key = payload
     file_row = dict(file_row)
-    
+
     if not file_row.get("b2_key") or not s3_client:
         return jsonify({"error": "File not in cloud storage"}), 404
 
@@ -164,7 +179,7 @@ def api_share_auth(token):
             Params={'Bucket': B2_BUCKET_NAME, 'Key': file_row['b2_key']},
             ExpiresIn=3600
         )
-    except Exception as e:
+    except Exception:
         return jsonify({"error": "B2 presigned URL failed"}), 500
 
     hex_key = file_key.hex()
@@ -173,7 +188,6 @@ def api_share_auth(token):
     mime = get_mime_type(original_name)
 
     increment_share_counter(token, "view_count")
-    record_share_event(share["id"], "view", hashlib.sha256((request.remote_addr or "").encode()).hexdigest(), 0)
 
     response = jsonify({
         "url": presigned_url,
@@ -183,6 +197,7 @@ def api_share_auth(token):
     })
     response.headers.add("Access-Control-Allow-Origin", "*")
     return response
+
 
 @app.route('/share/<token>/download')
 def shared_file_download(token):
@@ -194,13 +209,4 @@ def shared_file_download(token):
     file_row, file_key = payload
     increment_share_counter(token, "download_count")
     response, status_code, source, bytes_transferred = make_shared_file_response(file_row, file_key, as_attachment=True)
-    if source == "bucket":
-        record_transfer_event(file_row["owner_username"], "share_download", "bucket", bytes_transferred)
-    record_share_event(
-        share["id"],
-        "download",
-        hashlib.sha256((request.remote_addr or "").encode()).hexdigest(),
-        bytes_transferred if source == "bucket" else 0,
-    )
     return response, status_code
-

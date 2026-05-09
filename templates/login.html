@@ -1,357 +1,169 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Login - Secure Vault</title>
-  <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudVault</title>
+    <style>
+        body {
+            margin: 0;
+        }
+        #image {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #cloud {
+            height: 200px;
+            animation: float 4s ease-in-out infinite, glow 4s ease-in-out infinite;
+        }
+        #fullwindow {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            align-content: center;
+        }
+        #lefthalf {
+            background-color: #ff784b;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            gap: 0px;
+        }
+        #lefthalf #header {
+            color: white;
+        }
+        #righthalf {
+            background-color: #f9f9f9;
+            display: grid;
+            place-items: center;
+            position: relative;
+        }
+        #topright {
+            position: absolute;
+            top: 30px;
+            right: 30px;
+        }
+        #topright h1 {
+            font-size: 20px;
+            margin: 0;
+        }
 
-    body {
-      min-height: 100vh;
-      font-family: "Segoe UI", Arial, sans-serif;
-      color: #18212f;
-      background:
-        radial-gradient(circle at 18% 18%, rgba(255, 203, 107, 0.28), transparent 26%),
-        radial-gradient(circle at 82% 20%, rgba(38, 166, 154, 0.24), transparent 25%),
-        linear-gradient(135deg, #f7efe5 0%, #eef6f5 46%, #f9fbff 100%);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-
-    .auth-shell {
-      width: min(960px, 100%);
-      display: grid;
-      grid-template-columns: 1.08fr 0.92fr;
-      min-height: 560px;
-      background: rgba(255, 255, 255, 0.82);
-      border: 1px solid rgba(24, 33, 47, 0.08);
-      border-radius: 8px;
-      box-shadow: 0 24px 70px rgba(31, 42, 68, 0.16);
-      overflow: hidden;
-      backdrop-filter: blur(16px);
-    }
-
-    .visual-panel {
-      position: relative;
-      padding: 48px;
-      background:
-        linear-gradient(155deg, rgba(31, 42, 68, 0.94), rgba(22, 91, 94, 0.92)),
-        linear-gradient(135deg, #1f2a44, #287271);
-      color: #ffffff;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      overflow: hidden;
-    }
-
-    .visual-panel::before {
-      content: "";
-      position: absolute;
-      inset: 18px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 8px;
-      pointer-events: none;
-    }
-
-    .brand {
-      position: relative;
-      z-index: 1;
-    }
-
-    .brand span {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 14px;
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: #ffd166;
-    }
-
-    .brand h1 {
-      max-width: 360px;
-      font-size: 42px;
-      line-height: 1.05;
-      font-weight: 800;
-      letter-spacing: 0;
-    }
-
-    .vault-scene {
-      position: relative;
-      z-index: 1;
-      height: 260px;
-      display: grid;
-      place-items: center;
-    }
-
-    .vault {
-      position: relative;
-      width: 168px;
-      height: 168px;
-      border-radius: 50%;
-      background: linear-gradient(145deg, #f4f7fb, #aeb9c8);
-      box-shadow:
-        inset -14px -18px 32px rgba(31, 42, 68, 0.22),
-        inset 12px 14px 28px rgba(255, 255, 255, 0.72),
-        0 22px 48px rgba(0, 0, 0, 0.28);
-      animation: floatVault 4.8s ease-in-out infinite;
-    }
-
-    .vault::before {
-      content: "";
-      position: absolute;
-      inset: 27px;
-      border-radius: 50%;
-      border: 12px solid #304056;
-      background: radial-gradient(circle, #ffd166 0 10px, #26364d 11px 20px, #f6f8fb 21px);
-    }
-
-    .vault::after {
-      content: "";
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 86px;
-      height: 8px;
-      border-radius: 999px;
-      background: #304056;
-      transform: translate(-50%, -50%);
-      box-shadow: 0 -34px 0 -1px #304056, 0 34px 0 -1px #304056;
-      animation: dialSpin 8s linear infinite;
-    }
-
-    .orbit {
-      position: absolute;
-      width: 238px;
-      height: 238px;
-      border: 1px dashed rgba(255, 255, 255, 0.24);
-      border-radius: 50%;
-      animation: orbitSpin 14s linear infinite;
-    }
-
-    .orbit::before,
-    .orbit::after {
-      content: "";
-      position: absolute;
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: #ffd166;
-      box-shadow: 0 0 18px rgba(255, 209, 102, 0.72);
-    }
-
-    .orbit::before {
-      top: 28px;
-      left: 30px;
-    }
-
-    .orbit::after {
-      right: 18px;
-      bottom: 46px;
-      background: #5eead4;
-      box-shadow: 0 0 18px rgba(94, 234, 212, 0.7);
-    }
-
-    .visual-copy {
-      position: relative;
-      z-index: 1;
-      max-width: 370px;
-      color: rgba(255, 255, 255, 0.78);
-      line-height: 1.6;
-      font-size: 15px;
-    }
-
-    .login-container {
-      padding: 56px 52px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      background: #fffaf4;
-    }
-
-    h2 {
-      margin-bottom: 10px;
-      color: #1f2a44;
-      font-size: 30px;
-      letter-spacing: 0;
-    }
-
-    .subtitle {
-      color: #667085;
-      margin-bottom: 30px;
-      line-height: 1.5;
-    }
-
-    form {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-
-    label {
-      display: block;
-      margin-bottom: 7px;
-      font-weight: 700;
-      font-size: 13px;
-      color: #344054;
-    }
-
-    input[type="text"],
-    input[type="password"] {
-      width: 100%;
-      padding: 12px 13px;
-      border: 1px solid #d8dee8;
-      border-radius: 8px;
-      background: #ffffff;
-      color: #18212f;
-      font-size: 15px;
-      transition: border 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
-    }
-
-    input[type="text"]:focus,
-    input[type="password"]:focus {
-      border-color: #287271;
-      box-shadow: 0 0 0 4px rgba(40, 114, 113, 0.16);
-      outline: none;
-      transform: translateY(-1px);
-    }
-
-    input[type="submit"] {
-      margin-top: 4px;
-      background: #e76f51;
-      color: white;
-      border: none;
-      padding: 12px;
-      border-radius: 8px;
-      font-size: 15px;
-      font-weight: 800;
-      cursor: pointer;
-      box-shadow: 0 12px 24px rgba(231, 111, 81, 0.28);
-      transition: transform 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
-    }
-
-    input[type="submit"]:hover {
-      background: #d95f43;
-      transform: translateY(-2px);
-      box-shadow: 0 16px 28px rgba(231, 111, 81, 0.32);
-    }
-
-    .register-link {
-      text-align: center;
-      margin-top: 8px;
-      font-size: 14px;
-      color: #667085;
-    }
-
-    .register-link a {
-      color: #287271;
-      text-decoration: none;
-      font-weight: 800;
-    }
-
-    .register-link a:hover {
-      text-decoration: underline;
-    }
-
-    .error-message {
-      color: #b42318;
-      background: #fff1f0;
-      border: 1px solid #ffccc7;
-      border-radius: 8px;
-      text-align: center;
-      margin-top: 18px;
-      padding: 10px;
-      font-size: 14px;
-    }
-
-    @keyframes floatVault {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(-12px); }
-    }
-
-    @keyframes dialSpin {
-      to { transform: translate(-50%, -50%) rotate(360deg); }
-    }
-
-    @keyframes orbitSpin {
-      to { transform: rotate(360deg); }
-    }
-
-    @media (max-width: 820px) {
-      .auth-shell {
-        grid-template-columns: 1fr;
-      }
-
-      .visual-panel {
-        min-height: 330px;
-        padding: 34px;
-      }
-
-      .brand h1 {
-        font-size: 34px;
-      }
-
-      .visual-copy {
-        display: none;
-      }
-
-      .login-container {
-        padding: 36px 26px;
-      }
-    }
-  </style>
+        #topright p {
+            font-size: 12px;
+            color: gray;
+            margin: 0;
+        }
+        #loginbox {
+            width: 320px;
+        }
+        input {
+            width: 100%;
+            height: 40px;
+            padding: 10px 20px;
+            border-radius: 25px;
+            border:1px solid black;
+            background-color: #f3f3f3;
+            box-sizing: border-box;
+        }
+        button {
+            display: block;
+            width: 100%;
+            margin: 30px auto;
+            padding: 10px;
+            border: none;
+            border-radius: 25px;
+            background-color: black;
+            color: white;
+        }
+        #loginbox > p {
+            color: black;
+            text-align: center;
+        }
+        #loginbox form > p {
+            color: rgb(78, 74, 74);
+        }
+        input:hover {
+            border-color: #ff784b;
+            background-color: #fff;
+            box-shadow: 0 0 8px rgba(255,120,75,0.2);
+            transition: 0.2s ease;
+        }
+        button:hover {
+            background-color: #333;
+            transform: scale(1.03);
+            box-shadow: 0 10px 20px rgba(0,0,0,0.15);
+            transition: 0.2s ease;
+        }
+        input:focus {
+            border-color: #ff784b;
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(255,120,75,0.2);
+        }
+        .error-message {
+            color: #b42318;
+            background: #fff1f0;
+            border: 1px solid #ffccc7;
+            border-radius: 12px;
+            text-align: center;
+            margin-top: 16px;
+            padding: 10px;
+            font-size: 14px;
+        }
+        @keyframes float {
+            0%   { transform: translateY(0px) rotate(0deg); }
+            50%  { transform: translateY(-20px) rotate(2deg); }
+            100% { transform: translateY(0px) rotate(0deg); }
+        }
+        @keyframes glow {
+            0%, 100% { filter: drop-shadow(0 0 0px rgba(255,255,255,0)); }
+            50% { filter: drop-shadow(0 0 15px rgba(255,255,255,0.4)); }
+        }
+    </style>
 </head>
 <body>
-  <main class="auth-shell">
-    <section class="visual-panel" aria-label="Secure Vault illustration">
-      <div class="brand">
-        <span>Secure Vault</span>
-        <h1>Your private files, tucked away neatly.</h1>
-      </div>
 
-      <div class="vault-scene" aria-hidden="true">
-        <div class="orbit"></div>
-        <div class="vault"></div>
-      </div>
+<div id="fullwindow">
+    <div id="lefthalf">
+        <div id="image">
+            <img src="{{ url_for('static', filename='cloud.png') }}" id="cloud">
+        </div>
+        <div id="header">
+            <h1 id="leftheader">CloudVault makes file storage simple</h1>
+        </div>
+    </div>
 
-      <p class="visual-copy">A local-first vault for encrypted uploads, previews, folders, and optional cloud storage when you need it.</p>
-    </section>
+    <div id="righthalf">
 
-    <section class="login-container">
-      <h2>Welcome back</h2>
-      <p class="subtitle">Sign in to unlock your encrypted workspace.</p>
-
-      <form method="POST" action="/login">
-        <div class="form-group">
-          <label for="username">Username</label>
-          <input type="text" id="username" name="username" autocomplete="username" required>
+        <div id="topright">
+            <h1>CloudVault</h1>
+            <p>Secure, Organised</p>
         </div>
 
-        <div class="form-group">
-          <label for="password">Password</label>
-          <input type="password" id="password" name="password" autocomplete="current-password" required>
+        <div id="loginbox">
+            <h1>Login</h1>
+
+            <form action="{{ url_for('login_user') }}" method="POST">
+                <p><b>Username</b></p>
+                <input type="text" name="username" placeholder="Eg. Arnold" autocomplete="username" required>
+
+                <p><b>Password</b></p>
+                <input type="password" name="password" placeholder="Eg. o4qw#98@dx" autocomplete="current-password" required>
+
+                <button type="submit">Login</button>
+            </form>
+
+            <p>New User? <a href="{{ url_for('register_user') }}">Register</a></p>
+
+            {% if error %}
+            <div class="error-message">{{ error }}</div>
+            {% endif %}
         </div>
 
-        <input type="submit" value="Login">
+    </div>
 
-        <div class="register-link">
-          Don't have an account? <a href="/register">Register</a>
-        </div>
-      </form>
+</div>
 
-      {% if error %}
-      <div class="error-message">{{ error }}</div>
-      {% endif %}
-    </section>
-  </main>
 </body>
 </html>

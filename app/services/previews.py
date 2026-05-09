@@ -29,8 +29,10 @@ def save_client_preview(index, hashed_name):
         encrypt_file(temp_path, cache_key, encrypted_path)
         upload_cache_to_b2(encrypted_name)
         print(f"Saved client-generated preview: {encrypted_name}")
+        return suffixes[preview_kind]
     except Exception as e:
         print(f"Client preview save failed for {hashed_name}: {e}")
+        return None
     finally:
         if os.path.exists(temp_path):
             try:

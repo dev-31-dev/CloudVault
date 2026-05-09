@@ -2,1575 +2,1283 @@
 <html lang="en">
 
 <head>
-  <meta charset="UTF-8">
-  <title>Dashboard - Secure Vault</title>
-  <script>
-    function openFullscreen(url) {
-      const win = window.open(url, "_blank");
-      if (win) win.focus();
-    }
-
-    function showDashboardTab(tabName) {
-      if (!['files', 'storage', 'sharing', 'cloud'].includes(tabName)) {
-        tabName = 'files';
-      }
-      document.querySelectorAll('.dashboard-tab').forEach((tab) => {
-        tab.hidden = tab.dataset.tab !== tabName;
-      });
-      document.querySelectorAll('.segment-button').forEach((button) => {
-        button.classList.toggle('active', button.dataset.tabButton === tabName);
-      });
-      const url = new URL(window.location.href);
-      url.searchParams.set('tab', tabName);
-      history.replaceState(null, '', url.toString());
-    }
-
-    async function copyShareLink(button) {
-      const input = button.closest('.share-copy').querySelector('input');
-      try {
-        await navigator.clipboard.writeText(input.value);
-        button.textContent = 'Copied';
-        setTimeout(() => button.textContent = 'Copy', 1400);
-      } catch (error) {
-        input.select();
-        document.execCommand('copy');
-      }
-    }
-
-    function toggleSelectAll() {
-      const selectAllCheckbox = document.getElementById('selectAll');
-      const fileCheckboxes = document.querySelectorAll('.file-checkbox');
-      fileCheckboxes.forEach(checkbox => {
-        checkbox.checked = selectAllCheckbox.checked;
-      });
-      updateDeleteButton();
-    }
-
-    function updateDeleteButton() {
-      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
-      const deleteButton = document.getElementById('deleteSelected');
-      const moveButton = document.getElementById('moveSelected');
-      const selectAllCheckbox = document.getElementById('selectAll');
-
-      if (fileCheckboxes.length > 0) {
-        deleteButton.disabled = false;
-        deleteButton.textContent = `Delete Selected (${fileCheckboxes.length})`;
-        if (moveButton) moveButton.disabled = false;
-      } else {
-        deleteButton.disabled = true;
-        deleteButton.textContent = 'Delete Selected';
-        if (moveButton) moveButton.disabled = true;
-      }
-
-      const allCheckboxes = document.querySelectorAll('.file-checkbox');
-      if (allCheckboxes.length > 0) {
-        selectAllCheckbox.checked = fileCheckboxes.length === allCheckboxes.length;
-      }
-    }
-
-    function deleteSelected() {
-      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
-      if (fileCheckboxes.length === 0) {
-        alert('No files selected');
-        return;
-      }
-      if (!confirm(`Are you sure you want to delete ${fileCheckboxes.length} file(s)?`)) {
-        return;
-      }
-      document.getElementById('multiDeleteForm').submit();
-    }
-
-    function moveSelected() {
-      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
-      if (fileCheckboxes.length === 0) {
-        alert('No files selected');
-        return;
-      }
-      document.getElementById('moveModal').style.display = 'flex';
-    }
-
-    function closeMoveModal() {
-      document.getElementById('moveModal').style.display = 'none';
-    }
-
-    function confirmMove() {
-      const targetFolder = document.getElementById('targetFolder').value;
-      const fileCheckboxes = document.querySelectorAll('.file-checkbox:checked');
-
-      if (fileCheckboxes.length === 0) {
-        alert('No files selected');
-        return;
-      }
-
-      // Create a single form with all files
-      const form = document.createElement('form');
-      form.method = 'POST';
-      form.action = '/move_files_batch';
-
-      const currentFolderInput = document.createElement('input');
-      currentFolderInput.type = 'hidden';
-      currentFolderInput.name = 'current_folder';
-      currentFolderInput.value = '{{ current_folder }}';
-      form.appendChild(currentFolderInput);
-
-      const targetFolderInput = document.createElement('input');
-      targetFolderInput.type = 'hidden';
-      targetFolderInput.name = 'target_folder';
-      targetFolderInput.value = targetFolder;
-      form.appendChild(targetFolderInput);
-
-      // Add all selected files to the form
-      fileCheckboxes.forEach(checkbox => {
-        const fileInput = document.createElement('input');
-        fileInput.type = 'hidden';
-        fileInput.name = 'files[]';
-        fileInput.value = checkbox.value;
-        form.appendChild(fileInput);
-      });
-
-      document.body.appendChild(form);
-      form.submit();
-    }
-
-    function sortFiles() {
-      const sortBy = document.getElementById('sortSelect').value;
-      const currentFolder = '{{ current_folder }}';
-      const url = new URL(window.location.href);
-      url.searchParams.set('sort', sortBy);
-      if (currentFolder) {
-        url.searchParams.set('folder', currentFolder);
-      }
-      window.location.href = url.toString();
-    }
-
-    function filterFiles() {
-      const input = document.getElementById('searchBox');
-      const filter = input.value.toLowerCase();
-      const cards = document.querySelectorAll('.file-card');
-
-      cards.forEach(card => {
-        const fileName = card.querySelector('.file-name').textContent.toLowerCase();
-        if (fileName.includes(filter)) {
-          card.style.display = '';
-        } else {
-          card.style.display = 'none';
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudVault</title>
+    <script>
+        function visibleSections() {
+            return Array.from(document.querySelectorAll('.cloud-section')).filter(section => !section.hidden);
         }
-      });
-    }
 
-    function retryPreview(img) {
-      const attempts = Number(img.dataset.attempts || 0);
-      const maxAttempts = 45;
-      const pending = img.nextElementSibling;
-
-      if (attempts >= maxAttempts) {
-        if (pending && pending.classList.contains('preview-pending')) {
-          pending.style.display = 'flex';
+        function applySearch() {
+            const query = document.getElementById('searchBox').value.toLowerCase().trim();
+            let visibleCount = 0;
+            visibleSections().forEach((section) => {
+                let sectionCount = 0;
+                section.querySelectorAll('.cloud-tile').forEach((tile) => {
+                    const fileName = (tile.dataset.name || '').toLowerCase();
+                    const extension = (tile.dataset.extension || '').toLowerCase();
+                    const match = !query || fileName.includes(query) || extension.includes(query);
+                    tile.style.display = match ? '' : 'none';
+                    if (match) {
+                        sectionCount += 1;
+                    }
+                });
+                const row = section.querySelector('.tile-row');
+                if (row) {
+                    row.style.display = sectionCount ? '' : 'none';
+                }
+                visibleCount += sectionCount;
+            });
+            document.getElementById('empty-search').hidden = visibleCount !== 0 || !query;
         }
-        img.style.display = 'none';
-        return;
-      }
 
-      img.dataset.attempts = attempts + 1;
-      if (pending && pending.classList.contains('preview-pending')) {
-        pending.style.display = 'flex';
-      }
+        function setCategory(category) {
+            const cloudCategories = ['folders', 'documents', 'images', 'videos', 'audio'];
+            const sidebarMap = {
+                all: 'My Files',
+                shared: 'Shared',
+                trash: 'Trash'
+            };
+            document.querySelectorAll('#sidebar-menu li').forEach((item) => {
+                item.classList.toggle('active', item.dataset.category === category);
+            });
+            document.querySelectorAll('#main-top-buttons button').forEach((button) => {
+                button.classList.toggle('active-filter', button.dataset.category === category);
+            });
+            document.querySelectorAll('.cloud-section').forEach((section) => {
+                if (category === 'all') {
+                    section.hidden = !cloudCategories.includes(section.dataset.category);
+                } else {
+                    section.hidden = section.dataset.category !== category;
+                }
+            });
+            document.getElementById('main-top-buttons').hidden = ['shared', 'trash'].includes(category);
+            document.getElementById('cloud-controls').hidden = category === 'trash';
+            document.getElementById('trash-controls').hidden = category !== 'trash';
+            const titleMap = {
+                all: "{{ current_folder.split('/')[-1] if current_folder else 'My Files' }}",
+                shared: "Shared",
+                trash: "Trash",
+                folders: "Folders",
+                documents: "Documents",
+                images: "Images",
+                videos: "Videos",
+                audio: "Audio"
+            };
+            document.getElementById('current-title').textContent = titleMap[category] || titleMap.all;
+            document.getElementById('searchBox').value = '';
+            clearSelection();
+            applySearch();
+        }
 
-      setTimeout(() => {
-        img.style.display = '';
-        img.src = `${img.dataset.src}?retry=${Date.now()}`;
-      }, 2000);
-    }
+        function viewAll(category) {
+            setCategory(category);
+        }
 
-    function previewLoaded(img) {
-      const pending = img.nextElementSibling;
-      if (pending && pending.classList.contains('preview-pending')) {
-        pending.style.display = 'none';
-      }
-    }
+        function createFolderInCurrentDirectory() {
+            const folderName = prompt('New folder name');
+            if (!folderName || !folderName.trim()) {
+                return;
+            }
+            document.getElementById('folderNameInput').value = folderName.trim();
+            document.getElementById('createFolderForm').submit();
+        }
 
-    function canvasToBlob(canvas, quality = 0.78) {
-      return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
-    }
+        function uploadFilesInCurrentDirectory() {
+            document.getElementById('cloudUploadInput').click();
+        }
 
-    function fitSize(width, height, maxWidth, maxHeight) {
-      const scale = Math.min(maxWidth / width, maxHeight / height, 1);
-      return {
-        width: Math.max(1, Math.round(width * scale)),
-        height: Math.max(1, Math.round(height * scale))
-      };
-    }
+        /* -----------------------------------------------
+           Upload with client-side preview generation
+           Canvas grabs a frame/thumbnail before submit
+        ----------------------------------------------- */
+        function submitUploadWhenSelected(input) {
+            if (!input.files || !input.files.length) return;
 
-    async function createImagePreview(file) {
-      if (!file.type.startsWith('image/')) return null;
+            const form = document.getElementById('cloudUploadForm');
+            const files = Array.from(input.files);
+            const imageTypes = ['image/jpeg','image/png','image/gif','image/webp','image/bmp'];
+            const videoTypes = ['video/mp4','video/webm','video/quicktime','video/x-msvideo'];
 
-      const image = new Image();
-      const objectUrl = URL.createObjectURL(file);
+            // We collect all preview blobs before submitting
+            const previews = []; // [{index, blob, kind}]
+            let pending = 0;
 
-      try {
-        await new Promise((resolve, reject) => {
-          image.onload = resolve;
-          image.onerror = reject;
-          image.src = objectUrl;
+            function trySubmit() {
+                if (pending > 0) return; // still waiting
+                // Attach preview blobs to the form as additional file inputs
+                previews.forEach(({ index, blob, kind }) => {
+                    const dt = new DataTransfer();
+                    dt.items.add(new File([blob], `preview_${index}.jpg`, { type: 'image/jpeg' }));
+                    const previewInput = document.createElement('input');
+                    previewInput.type = 'file';
+                    previewInput.name = `preview_${index}`;
+                    previewInput.files = dt.files;
+                    form.appendChild(previewInput);
+                    const kindInput = document.createElement('input');
+                    kindInput.type = 'hidden';
+                    kindInput.name = `preview_kind_${index}`;
+                    kindInput.value = kind;
+                    form.appendChild(kindInput);
+                });
+                form.submit();
+            }
+
+            files.forEach((file, index) => {
+                if (imageTypes.includes(file.type)) {
+                    pending++;
+                    const img = new Image();
+                    const url = URL.createObjectURL(file);
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        const MAX = 320;
+                        const scale = Math.min(MAX / img.width, MAX / img.height, 1);
+                        canvas.width = Math.round(img.width * scale);
+                        canvas.height = Math.round(img.height * scale);
+                        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                        URL.revokeObjectURL(url);
+                        canvas.toBlob(blob => {
+                            if (blob) previews.push({ index, blob, kind: 'image' });
+                            pending--;
+                            trySubmit();
+                        }, 'image/jpeg', 0.75);
+                    };
+                    img.onerror = () => { pending--; trySubmit(); };
+                    img.src = url;
+
+                } else if (videoTypes.includes(file.type)) {
+                    pending++;
+                    const video = document.createElement('video');
+                    video.preload = 'metadata';
+                    video.muted = true;
+                    const url = URL.createObjectURL(file);
+                    video.onloadeddata = () => {
+                        video.currentTime = Math.min(2, video.duration * 0.1);
+                    };
+                    video.onseeked = () => {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = 320;
+                        canvas.height = Math.round(video.videoHeight * (320 / video.videoWidth)) || 180;
+                        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                        URL.revokeObjectURL(url);
+                        canvas.toBlob(blob => {
+                            if (blob) previews.push({ index, blob, kind: 'video' });
+                            pending--;
+                            trySubmit();
+                        }, 'image/jpeg', 0.75);
+                    };
+                    video.onerror = () => { pending--; trySubmit(); };
+                    video.src = url;
+                }
+            });
+
+            // If no async previews were needed, submit right away
+            if (pending === 0) trySubmit();
+        }
+
+        /* -----------------------------------------------
+           Share modal — opens with file context loaded
+        ----------------------------------------------- */
+        let _shareFilename = '', _shareFolder = '';
+
+        function openShareModal(filename, folder, originalName) {
+            _shareFilename = filename;
+            _shareFolder = folder;
+            // Set title and form action
+            document.getElementById('shareModalTitle').textContent = 'Share — ' + originalName;
+            document.getElementById('shareForm').action = `/share/create/${encodeURIComponent(filename)}`;
+            // Carry the folder so the server knows which file row to look up
+            document.getElementById('shareFolder').value = folder;
+            // Let server know user's UTC offset so expiry times translate correctly
+            document.getElementById('shareTimezoneOffset').value = new Date().getTimezoneOffset();
+            // Reset optional fields
+            document.getElementById('shareExpiry').value = '';
+            document.getElementById('shareViewLimit').value = '';
+            document.getElementById('shareScreenshotPrev').checked = false;
+            document.getElementById('shareModal').hidden = false;
+        }
+
+        function closeShareModal() {
+            document.getElementById('shareModal').hidden = true;
+        }
+
+        function toggleTileMenu(button, clickEvent) {
+            clickEvent.stopPropagation();
+            const menu = button.closest('.tile-footer').querySelector('.tile-actions');
+            document.querySelectorAll('.tile-actions').forEach((item) => {
+                if (item !== menu) {
+                    item.hidden = true;
+                }
+            });
+            menu.hidden = !menu.hidden;
+        }
+
+        function renameCloudFile(button) {
+            const form = button.closest('form');
+            const currentName = form.dataset.currentName;
+            const newName = prompt('Rename file', currentName);
+            if (!newName || !newName.trim()) {
+                return false;
+            }
+            form.querySelector('input[name="new_name"]').value = newName.trim();
+            return true;
+        }
+
+        /* --- Selection helpers --- */
+        function selectedFiles() {
+            return Array.from(document.querySelectorAll('.file-select:checked')).filter((input) => {
+                const section = input.closest('.cloud-section');
+                const tile = input.closest('.cloud-tile');
+                return section && !section.hidden && tile && tile.style.display !== 'none';
+            });
+        }
+
+        function clearSelection() {
+            document.querySelectorAll('.file-select').forEach(cb => cb.checked = false);
+            updateSelectionBar();
+        }
+
+        function updateSelectionBar() {
+            const count = selectedFiles().length;
+            const bar = document.getElementById('selection-bar');
+            const countEl = document.getElementById('selection-count');
+            bar.hidden = count === 0;
+            countEl.textContent = count + ' selected';
+        }
+
+        function submitSelected(action) {
+            const selected = selectedFiles();
+            if (!selected.length) { alert('Select at least one file.'); return; }
+            const form = document.getElementById('bulkActionForm');
+            form.action = action;
+            form.innerHTML = `<input type="hidden" name="current_folder" value="{{ current_folder }}">`;
+            selected.forEach((input) => {
+                    const field = document.createElement('input');
+                    field.type = 'hidden';
+                    field.name = 'selected_files';
+                    field.value = input.value;
+                    form.appendChild(field);
+                    const folder = document.createElement('input');
+                    folder.type = 'hidden';
+                    folder.name = 'selected_folders';
+                    folder.value = input.dataset.folder || '';
+                    form.appendChild(folder);
+                });
+            form.submit();
+        }
+
+        /* Download a single file by navigating to the download URL */
+        function downloadFile(filename, folder) {
+            const url = `/download/file/${encodeURIComponent(filename)}?folder=${encodeURIComponent(folder || '')}`;
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = '';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }
+
+        /* Download all currently selected files one by one */
+        function downloadSelected() {
+            const selected = selectedFiles();
+            if (!selected.length) { alert('Select at least one file.'); return; }
+            selected.forEach((input, i) => {
+                setTimeout(() => downloadFile(input.value, input.dataset.folder), i * 600);
+            });
+        }
+
+        function moveSelected() {
+            const target = prompt('Move selected files to folder (leave blank for root)');
+            if (target === null) return;
+            const selected = selectedFiles();
+            if (!selected.length) { alert('Select at least one file.'); return; }
+            const form = document.getElementById('bulkActionForm');
+            form.action = "{{ url_for('cloud_files_bulk_move') }}";
+            form.innerHTML = `<input type="hidden" name="current_folder" value="{{ current_folder }}"><input type="hidden" name="target_folder" value="${target.trim()}">`;
+            selected.forEach((input) => {
+                    const field = document.createElement('input');
+                    field.type = 'hidden';
+                    field.name = 'selected_files';
+                    field.value = input.value;
+                    form.appendChild(field);
+                    const folder = document.createElement('input');
+                    folder.type = 'hidden';
+                    folder.name = 'selected_folders';
+                    folder.value = input.dataset.folder || '';
+                    form.appendChild(folder);
+                });
+            form.submit();
+        }
+
+
+
+        document.addEventListener('click', () => {
+            document.querySelectorAll('.tile-actions').forEach((item) => item.hidden = true);
         });
-
-        const size = fitSize(image.naturalWidth, image.naturalHeight, 420, 420);
-        const canvas = document.createElement('canvas');
-        canvas.width = size.width;
-        canvas.height = size.height;
-
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(image, 0, 0, size.width, size.height);
-
-        const blob = await canvasToBlob(canvas, 0.78);
-        return blob ? { kind: 'image', blob } : null;
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
-    }
-
-    function waitForVideoEvent(video, eventName) {
-      return new Promise((resolve, reject) => {
-        const cleanup = () => {
-          video.removeEventListener(eventName, onEvent);
-          video.removeEventListener('error', onError);
-        };
-        const onEvent = () => {
-          cleanup();
-          resolve();
-        };
-        const onError = () => {
-          cleanup();
-          reject(new Error('Video preview failed'));
-        };
-        video.addEventListener(eventName, onEvent, { once: true });
-        video.addEventListener('error', onError, { once: true });
-      });
-    }
-
-    async function seekVideo(video, time) {
-      video.currentTime = Math.max(0, Math.min(time, Math.max(video.duration - 0.1, 0)));
-      await waitForVideoEvent(video, 'seeked');
-    }
-
-    async function createVideoPreview(file) {
-      if (!file.type.startsWith('video/')) return null;
-
-      const video = document.createElement('video');
-      const objectUrl = URL.createObjectURL(file);
-      video.muted = true;
-      video.playsInline = true;
-      video.preload = 'metadata';
-
-      try {
-        video.src = objectUrl;
-        await waitForVideoEvent(video, 'loadedmetadata');
-
-        if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration)) {
-          return null;
+    </script>
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
         }
 
-        const cols = 3;
-        const rows = 2;
-        const frameWidth = 180;
-        const frameHeight = Math.max(90, Math.round(video.videoHeight * (frameWidth / video.videoWidth)));
-        const canvas = document.createElement('canvas');
-        canvas.width = frameWidth * cols;
-        canvas.height = frameHeight * rows;
-
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#111827';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        const usableDuration = Math.max(video.duration, 1);
-        for (let i = 0; i < cols * rows; i++) {
-          const time = usableDuration * ((i + 1) / ((cols * rows) + 1));
-          await seekVideo(video, time);
-          const x = (i % cols) * frameWidth;
-          const y = Math.floor(i / cols) * frameHeight;
-          ctx.drawImage(video, x, y, frameWidth, frameHeight);
+        nav {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 24px;
+            gap: 24px;
+            border-bottom: 1px solid #e5e5e5;
         }
 
-        const blob = await canvasToBlob(canvas, 0.72);
-        return blob ? { kind: 'video', blob } : null;
-      } catch (error) {
-        console.warn(error);
-        return null;
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
-    }
-
-    async function buildClientPreview(file) {
-      if (file.type.startsWith('image/')) return createImagePreview(file);
-      if (file.type.startsWith('video/')) return createVideoPreview(file);
-      return null;
-    }
-
-    async function loadSecureAudio(button) {
-      const container = button.closest('.secure-audio-container');
-      const filename = container.dataset.filename;
-      const folder = container.dataset.folder;
-      button.textContent = 'Decrypting...';
-      button.disabled = true;
-      try {
-        const authRes = await fetch(`/api/file_auth/${filename}?folder=${encodeURIComponent(folder)}`);
-        if (!authRes.ok) throw new Error(`Auth failed with status ${authRes.status}: ${await authRes.text()}`);
-        const authData = await authRes.json();
-        
-        const fileRes = await fetch(authData.url);
-        if (!fileRes.ok) throw new Error(`File fetch failed with status ${fileRes.status}: ${await fileRes.text()}`);
-        const encBuffer = await fileRes.arrayBuffer();
-        
-        const keyBytes = new Uint8Array(authData.key.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
-        const encBytes = new Uint8Array(encBuffer);
-        
-        const nonce = encBytes.slice(0, 16);
-        const tag = encBytes.slice(encBytes.length - 16);
-        const ciphertext = encBytes.slice(16, encBytes.length - 16);
-        
-        const combinedCiphertext = new Uint8Array(ciphertext.length + tag.length);
-        combinedCiphertext.set(ciphertext, 0);
-        combinedCiphertext.set(tag, ciphertext.length);
-        
-        const cryptoKey = await window.crypto.subtle.importKey(
-          'raw', keyBytes, {name: 'AES-GCM'}, false, ['decrypt']
-        );
-        
-        const plaintextBuffer = await window.crypto.subtle.decrypt(
-          {name: 'AES-GCM', iv: nonce, tagLength: 128},
-          cryptoKey,
-          combinedCiphertext
-        );
-        
-        const blob = new Blob([plaintextBuffer], {type: authData.mime});
-        const url = URL.createObjectURL(blob);
-        
-        const audio = container.querySelector('audio');
-        audio.src = url;
-        button.style.display = 'none';
-        audio.style.display = 'block';
-        audio.play();
-      } catch (e) {
-        console.error("loadSecureAudio Error:", e);
-        button.textContent = 'Error: ' + e.message;
-      }
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-      const uploadForm = document.getElementById('uploadForm');
-      const uploadButton = document.getElementById('uploadButton');
-      const uploadStatus = document.getElementById('uploadStatus');
-      document.querySelectorAll('input[name="timezone_offset"]').forEach((input) => {
-        input.value = String(new Date().getTimezoneOffset());
-      });
-      const initialTab = new URLSearchParams(window.location.search).get('tab') || 'files';
-      showDashboardTab(initialTab);
-
-      if (!uploadForm) return;
-
-      uploadForm.addEventListener('submit', async (event) => {
-        const fileInput = uploadForm.querySelector('input[type="file"][name="files"]');
-        const files = Array.from(fileInput.files || []);
-        if (!files.length) return;
-
-        event.preventDefault();
-        uploadButton.disabled = true;
-        uploadButton.textContent = 'Preparing...';
-        uploadStatus.textContent = 'Creating local previews before upload';
-
-        const formData = new FormData(uploadForm);
-
-        for (let index = 0; index < files.length; index++) {
-          uploadStatus.textContent = `Creating preview ${index + 1} of ${files.length}`;
-          const preview = await buildClientPreview(files[index]);
-          if (preview) {
-            formData.append(`preview_${index}`, preview.blob, `${files[index].name}.jpg`);
-            formData.append(`preview_kind_${index}`, preview.kind);
-          }
+        #logo-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
         }
 
-        uploadStatus.textContent = 'Uploading encrypted files and previews';
-
-        try {
-          const response = await fetch(uploadForm.action, {
-            method: 'POST',
-            body: formData,
-            credentials: 'same-origin'
-          });
-
-          if (!response.ok) throw new Error('Upload failed');
-          window.location.href = response.url || uploadForm.action;
-        } catch (error) {
-          uploadStatus.textContent = 'Upload failed. Try again.';
-          uploadButton.disabled = false;
-          uploadButton.textContent = 'Upload';
-          console.error(error);
+        #logout-container {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
         }
-      });
-    });
-  </script>
 
-  <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: "Segoe UI", Arial, sans-serif;
-      background:
-        radial-gradient(circle at 8% 8%, rgba(56, 189, 248, 0.15), transparent 24%),
-        radial-gradient(circle at 92% 10%, rgba(139, 92, 246, 0.15), transparent 26%),
-        linear-gradient(135deg, #020617 0%, #0f172a 50%, #1e293b 100%);
-      color: #f8fafc;
-      margin: 0;
-      padding: 20px;
-      min-height: 100vh;
-    }
-
-    .container {
-      max-width: 1180px;
-      margin: 0 auto;
-      background: rgba(30, 41, 59, 0.85);
-      padding: 28px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
-      backdrop-filter: blur(16px);
-    }
-
-    h1,
-    h2 {
-      color: #f8fafc;
-      margin-bottom: 20px;
-      letter-spacing: 0;
-    }
-
-    h1 {
-      min-height: 140px;
-      padding: 32px;
-      border-radius: 8px;
-      color: #0f172a;
-      background:
-        linear-gradient(135deg, rgba(31, 42, 68, 0.96), rgba(40, 114, 113, 0.92)),
-        #f8fafc;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 24px;
-      text-align: left;
-      overflow: hidden;
-      position: relative;
-    }
-
-    h1::after {
-      content: "";
-      width: 118px;
-      height: 118px;
-      border-radius: 50%;
-      border: 12px solid rgba(255, 255, 255, 0.76);
-      background: radial-gradient(circle, #ffd166 0 9px, #f8fafc 10px 19px, rgba(255, 255, 255, 0.9) 20px);
-      box-shadow: 0 20px 38px rgba(0, 0, 0, 0.22);
-      flex: 0 0 auto;
-      animation: vaultFloat 5s ease-in-out infinite;
-    }
-
-    h2 {
-      font-size: 22px;
-    }
-
-    hr {
-      border: none;
-      border-top: 1px solid rgba(31, 42, 68, 0.1);
-      margin: 30px 0;
-    }
-
-    .upload-section {
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 14px;
-      margin: 22px 0;
-      padding: 22px;
-      border-radius: 8px;
-      background: #1e293b;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-    }
-
-    .flash-message {
-      margin: 16px 0;
-      padding: 12px 14px;
-      border-radius: 8px;
-      background: #fff1ed;
-      border: 1px solid rgba(217, 95, 67, 0.24);
-      color: #9f3d28;
-      font-weight: 700;
-    }
-
-    .storage-panel {
-      margin: 22px 0;
-      padding: 18px;
-      border-radius: 8px;
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
-    }
-
-    .storage-panel h2 {
-      margin-bottom: 12px;
-    }
-
-    .segment-nav {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      margin: 22px 0;
-      padding: 8px;
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-    }
-
-    .segment-button {
-      background: transparent;
-      color: #f8fafc;
-      box-shadow: none;
-      border: 1px solid transparent;
-    }
-
-    .segment-button.active {
-      background: #38bdf8;
-      color: #0f172a;
-      border-color: #38bdf8;
-    }
-
-    .dashboard-tab[hidden] {
-      display: none;
-    }
-
-    .storage-meter {
-      width: 100%;
-      height: 12px;
-      background: #334155;
-      border-radius: 6px;
-      overflow: hidden;
-      margin-bottom: 10px;
-    }
-
-    .storage-meter-bar {
-      height: 100%;
-
-      width: {
-          {
-          storage_usage.pct
+        #search-container {
+            flex: 1;
+            max-width: 600px;
         }
-      }
-
-      %;
-      background: #38bdf8;
-      border-radius: 6px;
-      transition: width 0.4s ease;
-    }
-
-    .storage-meter-bar.warning {
-      background: #f59e0b;
-    }
-
-    .storage-meter-bar.full {
-      background: #ef4444;
-    }
-
-    .storage-details {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 12px;
-      color: #94a3b8;
-      font-size: 14px;
-    }
-
-    .storage-details strong {
-      display: block;
-      color: #f8fafc;
-      font-size: 16px;
-      margin-bottom: 3px;
-    }
-
-    .upload-form {
-      display: flex;
-      justify-content: flex-start;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    input[type="file"],
-    input[type="text"],
-    input[type="datetime-local"],
-    input[type="number"],
-    select {
-      padding: 10px 12px;
-      background: #0f172a;
-      border: 1px solid #475569;
-      border-radius: 8px;
-      color: #f8fafc;
-      cursor: pointer;
-      min-height: 40px;
-    }
-
-    button,
-    input[type="submit"],
-    .browse {
-      background: #38bdf8;
-      color: #0f172a;
-      border: none;
-      padding: 10px 14px;
-      border-radius: 8px;
-      cursor: pointer;
-      font-size: 14px;
-      font-weight: 700;
-      transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
-      box-shadow: 0 8px 18px rgba(40, 114, 113, 0.18);
-    }
-
-    button:hover,
-    input[type="submit"]:hover,
-    .browse:hover {
-      background: #0284c7;
-      transform: translateY(-1px);
-    }
-
-    button:disabled {
-      background: #c9d1dc;
-      cursor: not-allowed;
-      box-shadow: none;
-      transform: none;
-    }
-
-    .breadcrumb {
-      margin-bottom: 20px;
-      padding: 12px;
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      font-size: 14px;
-    }
-
-    .breadcrumb a {
-      color: #38bdf8;
-      text-decoration: none;
-      margin: 0 5px;
-      font-weight: 700;
-    }
-
-    .breadcrumb a:hover {
-      text-decoration: underline;
-    }
-
-    .toolbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 20px;
-      gap: 10px;
-      flex-wrap: wrap;
-      padding: 16px;
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-    }
-
-    .search-sort {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    .select-controls {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 20px;
-      padding: 15px;
-      background: #334155;
-      border: 1px solid rgba(40, 114, 113, 0.12);
-      border-radius: 8px;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-
-    .select-all-container {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .select-all-container input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      cursor: pointer;
-    }
-
-    .select-all-container label {
-      cursor: pointer;
-      font-weight: 500;
-    }
-
-    .delete-selected-btn,
-    .move-selected-btn {
-      background: #ef4444;
-      color: #0f172a;
-      padding: 8px 16px;
-      border: none;
-      border-radius: 8px;
-      cursor: pointer;
-      font-size: 14px;
-      transition: background 0.2s ease;
-    }
-
-    .move-selected-btn {
-      background: #f59e0b;
-    }
-
-    .delete-selected-btn:hover:not(:disabled) {
-      background: #dc2626;
-    }
-
-    .move-selected-btn:hover:not(:disabled) {
-      background: #d97706;
-    }
-
-    .delete-selected-btn:disabled,
-    .move-selected-btn:disabled {
-      background: #ccc;
-      cursor: not-allowed;
-    }
-
-    .files-section {
-      margin-top: 30px;
-    }
-
-    .file-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 18px;
-      justify-content: center;
-      align-items: start;
-    }
-
-    @media (max-width: 768px) {
-      .file-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .folder-card {
-      background: linear-gradient(145deg, #1e293b, #334155);
-      border: 1px solid rgba(56, 189, 248, 0.3);
-      border-radius: 8px;
-      padding: 20px;
-      text-align: center;
-      cursor: pointer;
-      transition: transform 0.2s ease, box-shadow 0.2s ease;
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
-    }
-
-    .folder-card:hover {
-      transform: translateY(-3px);
-      box-shadow: 0 16px 30px rgba(255, 193, 7, 0.26);
-    }
-
-    .folder-card .folder-icon {
-      font-size: 48px;
-      margin-bottom: 10px;
-    }
-
-    .file-card {
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 12px;
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      transition: transform 0.2s ease, box-shadow 0.2s ease;
-      min-height: 320px;
-      position: relative;
-    }
-
-    .file-card:hover {
-      transform: translateY(-3px);
-      box-shadow: 0 18px 34px rgba(31, 42, 68, 0.14);
-    }
-
-    .file-checkbox-container {
-      position: absolute;
-      top: 15px;
-      left: 15px;
-      z-index: 10;
-    }
-
-    .file-checkbox {
-      width: 20px;
-      height: 20px;
-      cursor: pointer;
-      accent-color: #38bdf8;
-    }
-
-    .file-preview {
-      width: 100%;
-      height: 200px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background:
-        linear-gradient(135deg, rgba(238, 246, 245, 0.92), rgba(255, 250, 244, 0.92));
-      border-radius: 8px;
-      overflow: hidden;
-      margin-top: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.05);
-    }
-
-    .file-preview img,
-    .file-preview video {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      border-radius: 8px;
-    }
-
-    .file-preview audio {
-      width: 90%;
-      height: 40px;
-    }
-
-    .file-name {
-      margin-top: 10px;
-      font-weight: 500;
-      font-size: 14px;
-      word-break: break-all;
-      text-align: center;
-      color: #f8fafc;
-      max-width: 100%;
-    }
-
-    .file-meta {
-      font-size: 12px;
-      color: #94a3b8;
-      margin-top: 5px;
-    }
-
-    .source-badge {
-      display: inline-block;
-      margin-top: 6px;
-      padding: 4px 8px;
-      border-radius: 8px;
-      background: #334155;
-      color: #38bdf8;
-      font-size: 12px;
-      font-weight: 800;
-    }
-
-    .file-actions {
-      margin-top: 10px;
-      display: flex;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
-    .file-actions button {
-      background: #334155;
-      color: #f8fafc;
-      padding: 5px 10px;
-      border-radius: 8px;
-      font-size: 13px;
-      transition: background 0.2s ease;
-      box-shadow: none;
-    }
-
-    .file-actions button:hover {
-      background: #d9eeee;
-    }
-
-    .share-form {
-      width: 100%;
-      margin-top: 12px;
-      padding-top: 12px;
-      border-top: 1px solid rgba(31, 42, 68, 0.08);
-      display: grid;
-      gap: 8px;
-    }
-
-    .share-details {
-      width: 100%;
-      margin-top: 12px;
-      border-top: 1px solid rgba(31, 42, 68, 0.08);
-      padding-top: 10px;
-    }
-
-    .share-details summary {
-      cursor: pointer;
-      list-style: none;
-      color: #f8fafc;
-      font-weight: 800;
-      padding: 9px 10px;
-      background: #334155;
-      border-radius: 8px;
-      text-align: center;
-    }
-
-    .share-details summary::-webkit-details-marker {
-      display: none;
-    }
-
-    .share-form label {
-      display: grid;
-      gap: 4px;
-      color: #94a3b8;
-      font-size: 12px;
-      text-align: left;
-    }
-
-    .share-form input {
-      width: 100%;
-      min-height: 36px;
-      font-size: 13px;
-    }
-
-    .share-limits {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 8px;
-    }
-
-    .share-form button {
-      background: #f8fafc;
-      box-shadow: none;
-    }
-
-    .share-list {
-      margin-top: 22px;
-      display: grid;
-      gap: 10px;
-    }
-
-    .share-row {
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 14px;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 12px;
-      align-items: center;
-      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.06);
-    }
-
-    .share-row strong {
-      display: block;
-      margin-bottom: 4px;
-      word-break: break-word;
-    }
-
-    .share-row small {
-      color: #94a3b8;
-      line-height: 1.5;
-    }
-
-    .share-row .revoked {
-      color: #ef4444;
-      font-weight: 800;
-    }
-
-    .share-copy {
-      margin-top: 10px;
-      display: flex;
-      gap: 8px;
-    }
-
-    .share-copy input {
-      flex: 1;
-      min-width: 0;
-      font-size: 13px;
-    }
-
-    .analytics-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 12px;
-      margin-top: 16px;
-    }
-
-    .analytics-card {
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 14px;
-      box-shadow: 0 10px 26px rgba(31, 42, 68, 0.06);
-    }
-
-    .analytics-card strong {
-      display: block;
-      margin-bottom: 8px;
-      word-break: break-word;
-    }
-
-    .modal {
-      display: none;
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: rgba(31, 42, 68, 0.52);
-      justify-content: center;
-      align-items: center;
-      z-index: 1000;
-    }
-
-    .modal-content {
-      background: white;
-      padding: 30px;
-      border-radius: 8px;
-      max-width: 400px;
-      width: 90%;
-    }
-
-    .modal-content h3 {
-      margin-bottom: 20px;
-      color: #f8fafc;
-    }
-
-    .modal-content select {
-      width: 100%;
-      margin-bottom: 20px;
-    }
-
-    .modal-buttons {
-      display: flex;
-      gap: 10px;
-      justify-content: flex-end;
-    }
-
-    .logout {
-      display: flex;
-      justify-content: center;
-      margin-top: 40px;
-    }
-
-    .logout a {
-      text-decoration: none;
-      color: #e76f51;
-      font-weight: bold;
-      font-size: 16px;
-    }
-
-    .logout a:hover {
-      color: #dc2626;
-    }
-
-    .folder-create {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-      margin-bottom: 20px;
-    }
-
-    @keyframes vaultFloat {
-
-      0%,
-      100% {
-        transform: translateY(0) rotate(0deg);
-      }
-
-      50% {
-        transform: translateY(-8px) rotate(4deg);
-      }
-    }
-
-    @media (max-width: 700px) {
-      body {
-        padding: 12px;
-      }
-
-      .container {
-        padding: 16px;
-      }
-
-      .segment-nav {
-        grid-template-columns: 1fr;
-      }
-
-      h1 {
-        min-height: auto;
-        padding: 24px;
-        font-size: 28px;
-      }
-
-      h1::after {
-        width: 76px;
-        height: 76px;
-        border-width: 8px;
-      }
-
-      .upload-section,
-      .toolbar {
-        padding: 14px;
-      }
-
-      .folder-create form,
-      .upload-form,
-      .search-sort {
-        width: 100%;
-      }
-
-      input[type="file"],
-      input[type="text"],
-      input[type="datetime-local"],
-      input[type="number"],
-      select,
-      .folder-create form button,
-      .upload-form button {
-        width: 100%;
-      }
-
-      .share-row {
-        grid-template-columns: 1fr;
-      }
-    }
-  </style>
+
+        #search-container>input {
+            border: none;
+            background-color: #f3f3f3;
+            border-radius: 25px;
+            padding: 12px 16px;
+            width: 100%;
+            font-size: 14px;
+        }
+
+        #logout-container button {
+            border: none;
+            border-radius: 25px;
+            padding: 10px 18px;
+            background-color: #ff784b;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        #logout-container form {
+            margin: 0;
+        }
+
+        #logout-container>p {
+            font-size: 14px;
+            font-weight: 500;
+            margin: 0;
+        }
+
+        #logo-container>p {
+            font-size: 20px;
+            color: #ff784b;
+            font-weight: 700;
+            margin: 0;
+        }
+
+        #logo-container>svg {
+            color: #ff784b;
+        }
+
+        #app-container {
+            display: flex;
+            height: calc(100vh - 73px);
+        }
+
+        aside {
+            width: 240px;
+            background-color: white;
+            border-right: 1px solid #e5e5e5;
+            padding: 24px 20px;
+        }
+
+        main {
+            flex: 1;
+            padding: 28px;
+            background-color: #fafafa;
+            overflow-y: auto;
+        }
+
+        #sidebar-menu {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        #sidebar-menu li {
+            padding: 12px 15px;
+            border-radius: 10px;
+            margin-bottom: 6px;
+            cursor: pointer;
+            color: #666;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        #sidebar-menu li:hover {
+            background-color: #f5f5f5;
+        }
+
+        #sidebar-menu li.active {
+            background-color: #fff2ed;
+            color: #ff784b;
+        }
+
+        #quick-action-buttons {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        #upload-button {
+            border: none;
+            border-radius: 14px;
+            padding: 12px;
+            background-color: #ff784b;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        #new-folder-button {
+            border: 1px solid #e5e5e5;
+            border-radius: 14px;
+            padding: 12px;
+            background-color: white;
+            color: black;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        aside>p {
+            margin-top: 36px;
+            margin-bottom: 14px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        #main-top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 28px;
+            gap: 16px;
+        }
+
+        #main-top-bar>h2 {
+            margin: 0;
+            font-size: 28px;
+            font-weight: 700;
+        }
+
+        #directory-title {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        #back-button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 9px 14px;
+            background-color: white;
+            color: black;
+            text-decoration: none;
+            font-size: 14px;
+        }
+
+        #main-top-buttons {
+            display: flex;
+            gap: 10px;
+            flex-direction: row;
+        }
+
+        #main-top-buttons>button {
+            border-radius: 20px;
+            padding: 10px 18px;
+            border: 1px solid #d9d9d9;
+            font-size: 14px;
+            font-weight: 500;
+            background-color: white;
+            color: black;
+        }
+
+        #main-top-buttons>button.active-filter,
+        #all-button {
+            background-color: black;
+            color: white;
+        }
+
+
+        .cloud-section {
+            margin-bottom: 28px;
+        }
+
+        .section-heading {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 14px;
+        }
+
+        .section-title {
+            display: flex;
+            align-items: baseline;
+            gap: 14px;
+        }
+
+        .section-title h3 {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 500;
+        }
+
+        .section-title span,
+        .section-heading button {
+            color: #8a8a8a;
+            font-size: 12px;
+        }
+
+        .section-heading button {
+            border: none;
+            background: transparent;
+            cursor: pointer;
+        }
+
+        .tile-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 16px;
+        }
+
+        .cloud-tile {
+            position: relative;  /* needed so the absolute-position checkbox anchors here */
+            background-color: white;
+            border-radius: 12px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+            padding: 12px;
+            min-width: 0;
+        }
+
+        .tile-preview {
+            position: relative;
+            height: 120px;
+            border-radius: 8px;
+            background-color: #d9d9d9;
+            overflow: hidden;
+            display: grid;
+            place-items: center;
+            color: #666;
+            font-size: 13px;
+        }
+
+        .tile-preview img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .tile-status {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            border-radius: 18px;
+            padding: 6px 12px;
+            background-color: white;
+            color: black;
+            font-size: 12px;
+        }
+
+        .cloud-tile h4 {
+            margin: 14px 0 6px;
+            font-size: 16px;
+            font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .cloud-tile p {
+            margin: 0;
+            color: #8a8a8a;
+            font-size: 13px;
+        }
+
+        .tile-footer {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-top: 18px;
+        }
+
+        .tile-owner {
+            color: #8a8a8a;
+            font-size: 12px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .tile-menu {
+            width: 28px;
+            height: 36px;
+            border: 1px solid #e5e5e5;
+            border-radius: 16px;
+            background-color: white;
+            font-size: 20px;
+            line-height: 1;
+        }
+
+        .tile-actions {
+            position: absolute;
+            right: 0;
+            bottom: 42px;
+            z-index: 5;
+            width: 150px;
+            padding: 8px;
+            border: 1px solid #e5e5e5;
+            border-radius: 10px;
+            background-color: white;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+        }
+
+        .tile-actions form {
+            margin: 0;
+        }
+
+        .tile-actions button {
+            width: 100%;
+            border: none;
+            background-color: white;
+            padding: 9px 8px;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .tile-actions button:hover {
+            background-color: #f5f5f5;
+        }
+
+        /* Checkbox sits top-left of the preview area */
+        .file-select {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            z-index: 3;
+            width: 18px;
+            height: 18px;
+            accent-color: #ff784b;
+            cursor: pointer;
+        }
+
+        /* The selection action bar that appears when files are checked */
+        #selection-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 16px;
+            margin-bottom: 16px;
+            background: #fff2ed;
+            border: 1px solid #ffcfbd;
+            border-radius: 12px;
+            flex-wrap: wrap;
+        }
+
+        #selection-bar[hidden] {
+            display: none;
+        }
+
+        #selection-count {
+            font-size: 13px;
+            font-weight: 600;
+            color: #ff784b;
+            flex: 1;
+        }
+
+        #selection-bar button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 7px 14px;
+            background: white;
+            color: #333;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        #selection-bar button:hover {
+            background: #f5f5f5;
+        }
+
+        /* Cloud controls (Trash controls stay separate) */
+        #cloud-controls,
+        #trash-controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 18px;
+            flex-wrap: wrap;
+        }
+
+        #cloud-controls button,
+        #trash-controls button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 9px 14px;
+            background-color: white;
+            color: black;
+            cursor: pointer;
+        }
+
+        #shareUploadModal {
+            position: fixed;
+            inset: 0;
+            z-index: 30;
+            display: grid;
+            place-items: center;
+            background: rgba(0, 0, 0, 0.22);
+        }
+
+        #shareUploadModal[hidden] {
+            display: none;
+        }
+
+        #shareUploadBox {
+            width: min(420px, calc(100% - 32px));
+            border: 1px solid #ffcfbd;
+            border-radius: 12px;
+            background: #fff8f5;
+            padding: 22px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.16);
+        }
+
+        #shareUploadBox h3 {
+            margin: 0 0 10px;
+        }
+
+        #shareUploadButtons {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            margin-top: 18px;
+        }
+
+        #shareUploadButtons button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 9px 16px;
+            background: white;
+        }
+
+        #shareUploadButtons button:last-child {
+            border-color: #ff784b;
+            background: #ff784b;
+            color: white;
+        }
+
+        .folder-tile {
+            cursor: pointer;
+        }
+
+        .folder-tile .tile-preview {
+            background-color: #fff2ed;
+            color: #ff784b;
+            font-size: 34px;
+            font-weight: 700;
+        }
+
+        /* ---- Share Modal ---- */
+        #shareModal {
+            position: fixed;
+            inset: 0;
+            z-index: 50;
+            display: grid;
+            place-items: center;
+            background: rgba(0,0,0,0.35);
+        }
+        #shareModal[hidden] { display: none; }
+        #shareBox {
+            width: min(480px, calc(100% - 32px));
+            background: white;
+            border-radius: 16px;
+            padding: 28px;
+            box-shadow: 0 24px 60px rgba(0,0,0,0.2);
+        }
+        #shareBox h3 { margin: 0 0 6px; font-size: 18px; }
+        #shareBox .share-subtitle { color: #8a8a8a; font-size: 13px; margin: 0 0 20px; }
+        .share-field { margin-bottom: 16px; }
+        .share-field label { display: block; font-size: 13px; font-weight: 600; color: #444; margin-bottom: 6px; }
+        .share-field input[type=datetime-local],
+        .share-field input[type=number],
+        .share-field select {
+            width: 100%; box-sizing: border-box;
+            border: 1px solid #e5e5e5; border-radius: 8px;
+            padding: 9px 12px; font-size: 14px; background: #fafafa;
+        }
+        .share-toggle {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 10px 0; border-bottom: 1px solid #f0f0f0;
+        }
+        .share-toggle:last-of-type { border-bottom: none; }
+        .share-toggle span { font-size: 14px; }
+        .share-toggle small { color: #8a8a8a; font-size: 12px; display: block; }
+        .toggle-switch {
+            position: relative; width: 44px; height: 24px; flex-shrink: 0;
+        }
+        .toggle-switch input { opacity: 0; width: 0; height: 0; }
+        .toggle-slider {
+            position: absolute; inset: 0; background: #d9d9d9;
+            border-radius: 24px; cursor: pointer; transition: background 0.2s;
+        }
+        .toggle-slider:before {
+            content: ''; position: absolute;
+            width: 18px; height: 18px; left: 3px; bottom: 3px;
+            background: white; border-radius: 50%; transition: transform 0.2s;
+        }
+        .toggle-switch input:checked + .toggle-slider { background: #ff784b; }
+        .toggle-switch input:checked + .toggle-slider:before { transform: translateX(20px); }
+        #shareModalButtons {
+            display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px;
+        }
+        #shareModalButtons button {
+            border-radius: 20px; padding: 10px 22px; font-size: 14px; font-weight: 600; cursor: pointer;
+        }
+        #shareModalButtons .btn-cancel {
+            border: 1px solid #d9d9d9; background: white; color: #333;
+        }
+        #shareModalButtons .btn-share {
+            border: none; background: #ff784b; color: white;
+        }
+        #shareModalButtons .btn-share:hover { background: #e8622a; }
+
+        /* ---- Shared-file tile extras ---- */
+        .share-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 3px 8px;
+            border-radius: 20px;
+            margin-right: 4px;
+        }
+        .share-badge.views  { background: #e8f4fd; color: #2563eb; }
+        .share-badge.expiry { background: #fef3c7; color: #92400e; }
+        .share-badge.noexp  { background: #f0fdf4; color: #166534; }
+        .share-url-bar {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-top: 8px;
+            padding: 7px 10px;
+            background: #f5f5f5;
+            border-radius: 8px;
+            font-size: 12px;
+            color: #555;
+            overflow: hidden;
+        }
+        .share-url-bar span {
+            flex: 1;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .share-url-bar button {
+            flex-shrink: 0;
+            border: none;
+            background: #ff784b;
+            color: white;
+            border-radius: 6px;
+            padding: 4px 10px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .share-url-bar button:hover { background: #e8622a; }
+        .shared-tile-preview {
+            background: linear-gradient(135deg, #fff2ed 0%, #ffe4d6 100%);
+            color: #ff784b;
+            font-size: 28px;
+        }
+
+        #empty-search {
+            color: #8a8a8a;
+            font-size: 14px;
+        }
+    </style>
 </head>
 
 <body>
-  <div class="container">
-    <h1>Welcome, {{ username }}!</h1>
-
-    {% with messages = get_flashed_messages() %}
-    {% if messages %}
-    {% for message in messages %}
-    <div class="flash-message">{{ message }}</div>
-    {% endfor %}
-    {% endif %}
-    {% endwith %}
-
-    <div class="segment-nav" aria-label="Dashboard sections" style="grid-template-columns: repeat(4, 1fr);">
-      <button class="segment-button active" data-tab-button="files" type="button"
-        onclick="showDashboardTab('files')">Files</button>
-      <button class="segment-button" data-tab-button="storage" type="button"
-        onclick="showDashboardTab('storage')">Storage</button>
-      <button class="segment-button" data-tab-button="sharing" type="button"
-        onclick="showDashboardTab('sharing')">Sharing</button>
-      <button class="segment-button" data-tab-button="cloud" type="button" onclick="showDashboardTab('cloud')">Cloud
-        ☁️</button>
-    </div>
-
-    <section class="dashboard-tab" data-tab="files">
-      <!-- Breadcrumb Navigation -->
-      {% if current_folder %}
-      <div class="breadcrumb">
-        <a href="{{ url_for('dashboard') }}">🏠 Home</a> /
-        {% set parts = current_folder.split('/') %}
-        {% for i in range(parts|length) %}
-        {% set path = '/'.join(parts[:i+1]) %}
-        <a href="{{ url_for('dashboard', folder=path) }}">{{ parts[i] }}</a>
-        {% if i < parts|length - 1 %} / {% endif %} {% endfor %} </div>
-          {% endif %}
-
-          <!-- Upload & Create Folder Section -->
-          <div class="upload-section">
-            <h2>Upload New File</h2>
-            <form id="uploadForm" class="upload-form" action="{{ url_for('dashboard', folder=current_folder) }}"
-              method="post" enctype="multipart/form-data">
-              <input class="browse" type="file" name="files" multiple required>
-              <button id="uploadButton" type="submit">Upload</button>
+    <nav>
+        <div id="logo-container">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
+            </svg>
+            <p>CloudVault</p>
+        </div>
+        <div id="search-container">
+            <input type="text" id="searchBox" placeholder="Search files, photos, or types..." onkeyup="applySearch()">
+        </div>
+        <div id="logout-container">
+            <p>Hi, {{ username }}</p>
+            <form action="{{ url_for('logout') }}" method="get">
+                <button type="submit">Logout</button>
             </form>
-            <p id="uploadStatus" style="min-height: 18px; color: #94a3b8; font-size: 13px;"></p>
-
-            <div class="folder-create">
-              <form action="{{ url_for('dashboard', folder=current_folder) }}" method="post"
-                style="display: flex; gap: 10px;">
-                <input type="text" name="folder_name" placeholder="New folder name" required>
-                <button type="submit" name="create_folder" value="1">Create Folder</button>
-              </form>
+        </div>
+    </nav>
+    <div id="app-container">
+        <aside>
+            <ul id="sidebar-menu">
+                <li class="active" data-category="all" onclick="setCategory('all')">My Files</li>
+                <li data-category="shared" onclick="setCategory('shared')">Shared</li>
+                <li data-category="trash" onclick="setCategory('trash')">Trash</li>
+            </ul>
+            <p style="color: #666;">Quick Actions</p>
+            <div id="quick-action-buttons">
+                <button type="button" id="upload-button" onclick="uploadFilesInCurrentDirectory()">Upload Files</button>
+                <button type="button" id="new-folder-button" onclick="createFolderInCurrentDirectory()">New
+                    Folder</button>
             </div>
-          </div>
-
-          <hr>
-
-          <!-- Toolbar with Search and Sort -->
-          <div class="toolbar">
-            <div class="search-sort">
-              <input type="text" id="searchBox" placeholder="🔍 Search files..." onkeyup="filterFiles()"
-                style="width: 250px;">
-              <select id="sortSelect" onchange="sortFiles()">
-                <option value="name" {% if sort_by=='name' %}selected{% endif %}>Sort by Name</option>
-                <option value="date" {% if sort_by=='date' %}selected{% endif %}>Sort by Date</option>
-                <option value="size" {% if sort_by=='size' %}selected{% endif %}>Sort by Size</option>
-                <option value="type" {% if sort_by=='type' %}selected{% endif %}>Sort by Type</option>
-              </select>
-            </div>
-            <div style="color: #666; font-size: 14px;">
-              {{ file_count }} files • {{ total_size }}
-            </div>
-          </div>
-
-          <!-- Files Section -->
-          <div class="files-section">
-            <h2>Your Files</h2>
-
-            {% if files or folders %}
-            <!-- Multi-Select Controls -->
-            <div class="select-controls">
-              <div class="select-all-container">
-                <input type="checkbox" id="selectAll" onchange="toggleSelectAll()">
-                <label for="selectAll">Select All</label>
-              </div>
-              <div style="display: flex; gap: 10px;">
-                <button id="moveSelected" class="move-selected-btn" onclick="moveSelected()" disabled>
-                  Move Selected
-                </button>
-                <button id="deleteSelected" class="delete-selected-btn" onclick="deleteSelected()" disabled>
-                  Delete Selected
-                </button>
-              </div>
-            </div>
-
-            <!-- Hidden form for multi-delete -->
-            <form id="multiDeleteForm" action="/delete_multiple" method="post" style="display: none;">
-              <input type="hidden" name="current_folder" value="{{ current_folder }}">
+            <form id="cloudUploadForm" action="{{ url_for('dashboard', folder=current_folder) }}" method="post"
+                enctype="multipart/form-data" style="display: none;">
+                <input id="cloudUploadInput" type="file" name="files" multiple required
+                    onchange="submitUploadWhenSelected(this)">
             </form>
+            <form id="createFolderForm" action="{{ url_for('dashboard', folder=current_folder) }}" method="post"
+                style="display: none;">
+                <input id="folderNameInput" type="hidden" name="folder_name">
+                <input type="hidden" name="create_folder" value="1">
+            </form>
+        </aside>
+        <main>
+            {% set parent_folder = '/'.join(current_folder.split('/')[:-1]) if current_folder else '' %}
+            <div id="main-top-bar">
+                <div id="directory-title">
+                    {% if current_folder %}
+                    <a id="back-button" href="{{ url_for('dashboard', folder=parent_folder) }}">Back</a>
+                    {% endif %}
+                    <h2 id="current-title">{{ current_folder.split('/')[-1] if current_folder else 'My Files' }}</h2>
+                </div>
+                <div id="main-top-buttons">
+                    <button type="button" id="all-button" class="active-filter" data-category="all"
+                        onclick="setCategory('all')">All</button>
+                    <button type="button" id="docs-button" data-category="documents"
+                        onclick="setCategory('documents')">Docs</button>
+                    <button type="button" id="images-button" data-category="images"
+                        onclick="setCategory('images')">Images</button>
+                    <button type="button" id="videos-button" data-category="videos"
+                        onclick="setCategory('videos')">Videos</button>
+                    <button type="button" id="audio-button" data-category="audio"
+                        onclick="setCategory('audio')">Audio</button>
+                </div>
+            </div>
 
-            <div class="file-grid">
-              <!-- Folders -->
-              {% for folder in folders %}
-              <div class="folder-card"
-                onclick="window.location.href='{{ url_for('dashboard', folder=(current_folder + '/' + folder) if current_folder else folder) }}'">
-                <div class="folder-icon">📁</div>
-                <div class="file-name">{{ folder }}</div>
-                <form action="{{ url_for('delete_folder', foldername=folder) }}" method="post"
-                  onclick="event.stopPropagation();" style="margin-top: 10px;">
-                  <input type="hidden" name="current_folder" value="{{ current_folder }}">
-                  <button type="submit" style="background: #d32f2f;"
-                    onclick="return confirm('Delete this folder and all its contents?')">Delete Folder</button>
-                </form>
-              </div>
-              {% endfor %}
+            <!-- Floating selection bar: shown when ≥1 file is checked -->
+            <div id="selection-bar" hidden>
+                <span id="selection-count"></span>
+                <button type="button" onclick="downloadSelected()">⬇ Download</button>
+                <button type="button" onclick="submitSelected('{{ url_for('cloud_file_delete') }}')">🗑 Delete</button>
+                <button type="button" onclick="moveSelected()">↪ Move</button>
+                <button type="button" onclick="clearSelection()" style="margin-left:auto;">✕ Clear</button>
+            </div>
 
-              <!-- Files -->
-              {% for file in files %}
-              <div class="file-card">
-                <div class="file-checkbox-container">
-                  <input type="checkbox" class="file-checkbox" name="selected_files" value="{{ file.hashed }}"
-                    onchange="updateDeleteButton()" form="multiDeleteForm">
+            <!-- Regular cloud file controls -->
+            <div id="cloud-controls">
+            </div>
+
+            <!-- Regular cloud file controls -->
+            <div id="cloud-controls">
+            </div>
+
+            <form id="bulkActionForm" method="post" style="display:none;"></form>
+
+            {% macro file_tile(file, kind) %}
+            {% set extension = (file.original_name.rsplit('.', 1)[-1] if '.' in file.original_name else 'file') %}
+            <div class="cloud-tile" data-name="{{ file.original_name }}" data-extension="{{ extension }}">
+                <!-- Checkbox: top-left. Clicking it does NOT open the viewer. -->
+                <input class="file-select" type="checkbox" value="{{ file.filename }}"
+                    data-folder="{{ current_folder }}" onclick="event.stopPropagation(); updateSelectionBar()">
+
+                <!-- Preview area opens viewer on click -->
+                <div class="tile-preview"
+                    onclick="window.location.href='{{ url_for('client_viewer', filename=file.filename) }}?folder={{ current_folder }}'"
+                    style="cursor:pointer;">
+                    {% if kind == 'image' %}
+                    {# On error: hide the broken img and show the fallback emoji span #}
+                    <img src="{{ url_for('serve_cached_preview', filename=file.filename, ext=file.preview_ext) if file.preview_ext else url_for('serve_cached_preview', filename=file.filename) }}"
+                        alt="{{ file.original_name }}"
+                        onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+                    <span style="display:none;font-size:36px;align-items:center;justify-content:center;">&#128247;</span>
+                    {% elif kind == 'video' %}
+                    <img src="{{ url_for('serve_cached_preview', filename=file.filename, ext=file.preview_ext) if file.preview_ext else url_for('serve_cached_preview', filename=file.filename) }}"
+                        alt="{{ file.original_name }}"
+                        onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+                    <span style="display:none;font-size:36px;align-items:center;justify-content:center;">&#127909;</span>
+                    <span style="position:absolute;font-size:26px;pointer-events:none;">&#9654;</span>
+                    {% elif kind == 'audio' %}
+                    <span style="font-size:36px;">&#127925;</span>
+                    {% else %}
+                    <span style="font-size:18px;font-weight:700;">{{ extension|upper }}</span>
+                    {% endif %}
                 </div>
 
-                <div class="file-preview">
-                  {% if file.hashed.endswith(('.png', '.jpg', '.jpeg', '.gif', '.bmp')) %}
-                  <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
-                    data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}" alt="{{ file.original }}"
-                    onload="previewLoaded(this)" onerror="retryPreview(this)">
-                  <div class="preview-pending"
-                    style="display:none; text-align:center; color:#94a3b8; align-items:center; justify-content:center; height:100%; flex-direction:column;">
-                    <p style="font-size: 40px;">Image</p>
-                    <p style="font-size:12px;">Generating preview...</p>
-                  </div>
+                <h4 title="{{ file.original_name }}"
+                    onclick="window.location.href='{{ url_for('client_viewer', filename=file.filename) }}?folder={{ current_folder }}'"
+                    style="cursor:pointer;">{{ file.original_name }}</h4>
+                <p>{{ extension|upper }} · {{ file.size_formatted }}</p>
 
-                  {% elif file.hashed.endswith(('.mp4', '.webm', '.mov', '.mkv', '.avi')) %}
-                  <!-- Show image strip instead of video -->
-                  <img src="{{ url_for('serve_cached_preview', filename=file.hashed) }}"
-                    data-src="{{ url_for('serve_cached_preview', filename=file.hashed) }}" alt="{{ file.original }}"
-                    style="width: 100%; height: 100%; object-fit: contain;" onload="previewLoaded(this)"
-                    onerror="retryPreview(this)">
-                  <div class="preview-pending"
-                    style="display:none; text-align:center; color:#94a3b8; align-items:center; justify-content:center; height:100%; flex-direction:column;">
-                    <p style="font-size: 48px;">🎬</p>
-                    <p style="font-size:12px;">Generating preview...</p>
-                  </div>
-
-                  {% elif file.hashed.endswith(('.mp3', '.wav', '.ogg')) %}
-                  <div class="secure-audio-container" data-filename="{{ file.hashed }}" data-folder="{{ current_folder }}">
-                    <button type="button" class="browse" onclick="loadSecureAudio(this)" style="margin: 20px;">Load Audio</button>
-                    <audio controls style="display:none; width: 90%; height: 40px; margin: 10px;"></audio>
-                  </div>
-
-                  {% else %}
-                  <div style="text-align:center; color:#999; padding:20px;">
-                    <p>📄</p>
-                    <p>{{ file.original.split('.')[-1].upper() }}</p>
-                  </div>
-                  {% endif %}
-                </div>
-
-                <p class="file-name">{{ file.original }}</p>
-                <p class="file-meta">{{ file.size_formatted }}</p>
-                <span class="source-badge">{{ file.source|capitalize }}</span>
-
-                <div class="file-actions">
-                  <form action="{{ url_for('download_file', filetype='decrypted', filename=file.hashed) }}"
-                    method="get">
-                    <input type="hidden" name="folder" value="{{ current_folder }}">
-                    <button type="submit">Download</button>
-                  </form>
-                  <form
-                    action="{{ url_for('delete_file', filetype='decrypted', filename=file.hashed, folder=current_folder) }}"
-                    method="post">
-                    <input type="hidden" name="current_folder" value="{{ current_folder }}">
-                    <button type="submit">Delete</button>
-                  </form>
-                  <button
-                    onclick="openFullscreen('{{ url_for('client_viewer', filename=file.hashed, folder=current_folder) }}')">
-                    Fullscreen
-                  </button>
-                </div>
-
-                <details class="share-details">
-                  <summary>{% if file.share %}Shared{% else %}Share{% endif %}</summary>
-                  {% if file.share %}
-                  <div class="share-form">
-                    <label>
-                      Share Link
-                      <div class="share-copy">
-                        <input type="text" value="{{ file.share.share_url }}" readonly>
-                        <button type="button" onclick="copyShareLink(this)">Copy</button>
-                      </div>
-                    </label>
-                    <small style="color:#94a3b8; line-height:1.5;">
-                      Visits {{ file.share.view_count }}{% if file.share.max_views %}/{{ file.share.max_views }}{% endif
-                      %}
-                      &bull; Downloads {{ file.share.download_count }}
-                      {% if file.share.expires_at %}&bull; Expires {{ file.share.expires_at }}{% endif %}
-                    </small>
-                    <form action="{{ url_for('revoke_file_share', token=file.share.token) }}" method="post">
-                      <input type="hidden" name="current_folder" value="{{ current_folder }}">
-                      <button type="submit" style="background:#ef4444;">Revoke Share</button>
-                    </form>
-                  </div>
-                  {% else %}
-                  <form class="share-form" action="{{ url_for('create_file_share', filename=file.hashed) }}"
-                    method="post">
-                    <input type="hidden" name="folder" value="{{ current_folder }}">
-                    <input type="hidden" name="timezone_offset" value="0">
-                    <label>
-                      Expires
-                      <input type="datetime-local" name="expires_at">
-                    </label>
-                    <div class="share-limits">
-                      <label>
-                        Visits
-                        <input type="number" name="max_visits" min="1" placeholder="Any">
-                      </label>
+                <div class="tile-footer">
+                    <span class="tile-owner">{{ file.folder or 'Root' }}</span>
+                    <div class="tile-actions" hidden onclick="event.stopPropagation()">
+                        <!-- Open in viewer -->
+                        <a href="{{ url_for('client_viewer', filename=file.filename) }}?folder={{ current_folder }}"
+                            style="display:block;padding:9px 8px;font-size:14px;color:inherit;text-decoration:none;">Open</a>
+                        <!-- Download -->
+                        <button type="button"
+                            onclick="downloadFile('{{ file.filename }}', '{{ current_folder }}')">Download</button>
+                        <!-- Rename -->
+                        <form action="{{ url_for('cloud_file_rename') }}" method="post"
+                            data-current-name="{{ file.original_name }}"
+                            onsubmit="return renameCloudFile(this.querySelector('button'))">
+                            <input type="hidden" name="filename" value="{{ file.filename }}">
+                            <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                            <input type="hidden" name="new_name" value="">
+                            <button type="submit">Rename</button>
+                        </form>
+                        <!-- Share — opens the rich share modal -->
+                        <button type="button"
+                            onclick="openShareModal('{{ file.filename }}','{{ current_folder }}','{{ file.original_name|replace("'","\\'") }}')">Share</button>
+                        <!-- Delete file -->
+                        <form action="{{ url_for('cloud_file_delete') }}" method="post"
+                            onsubmit="return confirm('Permanently delete this file?')">
+                            <input type="hidden" name="filename" value="{{ file.filename }}">
+                            <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                            <button type="submit" style="color:#e53e3e;">Delete</button>
+                        </form>
                     </div>
-                    <button type="submit">Create Share Link</button>
-                  </form>
-                  {% endif %}
-                </details>
-              </div>
-              {% endfor %}
+                    <button type="button" class="tile-menu" onclick="toggleTileMenu(this, event)">···</button>
+                </div>
             </div>
-            {% else %}
-            <p style="text-align:center;">No files or folders yet.</p>
+            {% endmacro %}
+
+            {% if cloud_library.folders %}
+            <section class="cloud-section" data-category="folders">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Folders</h3>
+                        <span>{{ cloud_library.folders|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('folders')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for folder in cloud_library.folders %}
+                    <div class="cloud-tile folder-tile" data-name="{{ folder.name }}" data-extension="folder"
+                        onclick="window.location.href='{{ url_for('dashboard', folder=folder.path) }}'">
+                        <div class="tile-preview">Folder</div>
+                        <h4 title="{{ folder.name }}">{{ folder.name }}</h4>
+                        <p>Backblaze B2 folder</p>
+                        <div class="tile-footer">
+                            <span class="tile-owner">Cloud</span>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
             {% endif %}
-          </div>
-    </section>
 
-    <section class="dashboard-tab" data-tab="storage" hidden>
-      <section class="storage-panel">
-        <h2>Storage Usage</h2>
-        <p style="color:#94a3b8; margin-bottom: 12px;">Shows encrypted files counted from local storage and B2 objects
-          visible under your user prefix when cloud storage is connected.</p>
-        <div class="storage-meter">
-          <div class="storage-meter-bar {{ storage_usage.status }}"></div>
-        </div>
-        <div class="storage-details">
-          <div><strong>{{ storage_usage.used }}</strong>Used</div>
-          <div><strong>{{ storage_usage.remaining }}</strong>Remaining</div>
-          <div><strong>{{ storage_usage.limit }}</strong>Limit</div>
-          <div><strong>{{ storage_usage.file_count }}</strong>Total files</div>
-        </div>
-      </section>
+            {% if cloud_library.documents %}
+            <section class="cloud-section" data-category="documents">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Documents</h3>
+                        <span>{{ cloud_library.documents|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('documents')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.documents %}
+                    {{ file_tile(file, 'document') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
 
-      {% if egress_usage %}
-      <section class="storage-panel">
-        <h2>Bucket Egress Today</h2>
-        <p style="color:#94a3b8; margin-bottom: 12px;">Observed by this app when encrypted files are fetched from the
-          bucket for previews, shared views, or downloads. Cached local reads do not add egress.</p>
-        <div class="storage-meter">
-          <div class="storage-meter-bar {{ egress_usage.status }}" style="width: {{ egress_usage.pct }}%;"></div>
-        </div>
-        <div class="storage-details">
-          <div><strong>{{ egress_usage.used }}</strong>Used</div>
-          <div><strong>{{ egress_usage.remaining }}</strong>Remaining</div>
-          <div><strong>{{ egress_usage.limit }}</strong>Daily limit</div>
-          <div><strong>{{ egress_usage.pct }}%</strong>Used today</div>
-        </div>
-      </section>
-      {% else %}
-      <section class="storage-panel">
-        <h2>Bucket Egress Today</h2>
-        <p style="color:#94a3b8;">Cloud bucket storage is not connected, so there is no bucket egress to track.</p>
-      </section>
-      {% endif %}
-    </section>
+            {% if cloud_library.images %}
+            <section class="cloud-section" data-category="images">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Images</h3>
+                        <span>{{ cloud_library.images|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('images')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.images %}
+                    {{ file_tile(file, 'image') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
 
-    <section class="dashboard-tab" data-tab="sharing" hidden>
-      <section class="storage-panel">
-        <h2>Shared Files</h2>
-        {% if share_links %}
-        <div class="analytics-grid">
-          {% for share in share_links %}
-          <div class="analytics-card">
-            <strong>{{ share.original_name }}</strong>
-            <small style="color:#94a3b8; line-height:1.5;">
-              Visits {{ share.view_count }}{% if share.max_views %}/{{ share.max_views }}{% endif %}
-              &bull; Downloads {{ share.download_count }}
-              {% if share.expires_at %}&bull; Expires {{ share.expires_at }}{% endif %}
-            </small>
-            <div class="share-copy">
-              <input type="text" value="{{ share.share_url }}" readonly>
-              <button type="button" onclick="copyShareLink(this)">Copy</button>
+            {% if cloud_library.videos %}
+            <section class="cloud-section" data-category="videos">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Videos</h3>
+                        <span>{{ cloud_library.videos|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('videos')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.videos %}
+                    {{ file_tile(file, 'video') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            {% if cloud_library.audio %}
+            <section class="cloud-section" data-category="audio">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Audio</h3>
+                        <span>{{ cloud_library.audio|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('audio')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.audio %}
+                    {{ file_tile(file, 'audio') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+
+            <!-- Shared files section — always present so sidebar 'Shared' can navigate to it -->
+            <section class="cloud-section" data-category="shared" hidden>
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Shared Files</h3>
+                        <span>{{ share_links|length }} active link{{ 's' if share_links|length != 1 else '' }}</span>
+                    </div>
+                </div>
+
+                {% if share_links %}
+                <div class="tile-row">
+                    {% for share in share_links %}
+                    {% set ext = (share.original_name.rsplit('.', 1)[-1] if '.' in share.original_name else 'file') %}
+                    <div class="cloud-tile" data-name="{{ share.original_name }}" data-extension="{{ ext }}">
+
+                        <!-- Shared tile preview — clicking opens the share link in a new tab -->
+                        <div class="tile-preview shared-tile-preview"
+                            onclick="window.open('{{ share.share_url }}', '_blank')"
+                            style="cursor:pointer;" title="Open shared link">
+                            <span>{{ ext|upper }}</span>
+                        </div>
+
+                        <h4 title="{{ share.original_name }}">{{ share.original_name }}</h4>
+
+                        <!-- Badges row -->
+                        <div style="margin:6px 0 0;">
+                            <span class="share-badge views">
+                                👁 {{ share.view_count }}{% if share.max_views %}/{{ share.max_views }}{% endif %} views
+                            </span>
+                            {% if share.expires_at %}
+                            <span class="share-badge expiry">⏰ Expires {{ share.expires_at[:10] }}</span>
+                            {% else %}
+                            <span class="share-badge noexp">∞ No expiry</span>
+                            {% endif %}
+                        </div>
+
+                        <!-- Copy link bar -->
+                        <div class="share-url-bar">
+                            <span title="{{ share.share_url }}">{{ share.share_url }}</span>
+                            <button type="button"
+                                onclick="navigator.clipboard.writeText('{{ share.share_url }}').then(()=>{ this.textContent='✓ Copied'; setTimeout(()=>this.textContent='Copy',1500); })">Copy</button>
+                        </div>
+
+                        <div class="tile-footer" style="margin-top:10px;">
+                            <span class="tile-owner">{{ share.folder or 'Root' }}</span>
+                            <div class="tile-actions" hidden onclick="event.stopPropagation()">
+                                <button type="button"
+                                    onclick="navigator.clipboard.writeText('{{ share.share_url }}')">Copy Link</button>
+                                <form action="{{ url_for('revoke_file_share', token=share.token) }}" method="post">
+                                    <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                                    <button type="submit" style="color:#e53e3e;">Revoke Link</button>
+                                </form>
+                            </div>
+                            <button type="button" class="tile-menu" onclick="toggleTileMenu(this, event)">···</button>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div style="padding: 40px 0; text-align: center; color: #8a8a8a;">
+                    <div style="font-size: 40px; margin-bottom: 12px;">🔗</div>
+                    <p style="font-size: 15px; font-weight: 500;">No shared links yet</p>
+                    <p style="font-size: 13px;">Use the ··· menu on any file and choose <strong>Share</strong> to create a link.</p>
+                </div>
+                {% endif %}
+            </section>
+
+
+            <p id="empty-search" hidden>No files found.</p>
+
+            <!-- Rich Share Modal -->
+            <div id="shareModal" hidden onclick="if(event.target===this) closeShareModal()">
+                <div id="shareBox">
+                    <h3 id="shareModalTitle">Share File</h3>
+                    <p class="share-subtitle">Anyone with the link can view the file.</p>
+
+                    <!-- The action is set dynamically by openShareModal() -->
+                    <form id="shareForm" action="{{ url_for('cloud_file_add_to_shared') }}" method="post">
+                        <input type="hidden" name="folder" id="shareFolder">
+                        <!-- Timezone offset so server can adjust expiry correctly -->
+                        <input type="hidden" name="timezone_offset" id="shareTimezoneOffset">
+
+                        <div class="share-field">
+                            <label for="shareExpiry">Link expires at (optional)</label>
+                            <input type="datetime-local" id="shareExpiry" name="expires_at">
+                        </div>
+
+                        <div class="share-field">
+                            <label for="shareViewLimit">View limit (optional)</label>
+                            <input type="number" id="shareViewLimit" name="max_visits" min="1" placeholder="Unlimited">
+                        </div>
+
+                        <div class="share-toggle">
+                            <div>
+                                <span>Screenshot / copy prevention</span>
+                                <small>Adds CSS overlay to discourage screen-capture attempts</small>
+                            </div>
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="shareScreenshotPrev" name="screenshot_prevention" value="1">
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+
+                        <div id="shareModalButtons">
+                            <button type="button" class="btn-cancel" onclick="closeShareModal()">Cancel</button>
+                            <button type="submit" class="btn-share">Create Share Link</button>
+                        </div>
+                    </form>
+                </div>
             </div>
-            <form action="{{ url_for('revoke_file_share', token=share.token) }}" method="post"
-              style="margin-top: 10px;">
-              <input type="hidden" name="current_folder" value="{{ current_folder }}">
-              <button type="submit" style="background:#ef4444;">Revoke Share</button>
-            </form>
-          </div>
-          {% endfor %}
-        </div>
-        {% else %}
-        <p style="color:#94a3b8;">No active shared files yet. Open a file card in the Files tab and expand Share to
-          create one.</p>
-        {% endif %}
-      </section>
-    </section>
-
-
-    <section class="dashboard-tab" data-tab="cloud" hidden>
-      <section class="storage-panel">
-        <h2>Cloud Storage Sync</h2>
-        <p style="color:#94a3b8; margin-bottom: 20px;">Manage files synced to the Backblaze B2 bucket.</p>
-
-        {% if cloud_status and cloud_status.b2_connected %}
-        <div class="analytics-grid" style="margin-bottom: 24px;">
-          <div class="analytics-card" style="text-align: center;">
-            <div style="font-size: 32px; font-weight: bold; color: #38bdf8;">{{ cloud_status.synced_count }}</div>
-            <div style="color: #94a3b8;">Synced Files</div>
-          </div>
-          <div class="analytics-card" style="text-align: center;">
-            <div style="font-size: 32px; font-weight: bold; color: #f59e0b;">{{ cloud_status.local_only_count }}</div>
-            <div style="color: #94a3b8;">Local Only</div>
-          </div>
-          <div class="analytics-card" style="text-align: center;">
-            <div style="font-size: 32px; font-weight: bold; color: #ef4444;">{{ cloud_status.cloud_only_count }}</div>
-            <div style="color: #94a3b8;">Cloud Only</div>
-          </div>
-        </div>
-
-        <form action="/cloud/sync" method="post" style="margin-bottom: 30px;">
-          <button type="submit" style="width: 100%; padding: 14px; font-size: 16px;">Sync All Files to Cloud ☁️</button>
-        </form>
-
-        {% if cloud_status.files %}
-        <div style="overflow-x: auto;">
-          <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
-            <thead>
-              <tr style="border-bottom: 1px solid rgba(255,255,255,0.1); color: #94a3b8;">
-                <th style="padding: 12px; text-align: left;">File Name</th>
-                <th style="padding: 12px; text-align: left;">Folder</th>
-                <th style="padding: 12px; text-align: left;">Size</th>
-                <th style="padding: 12px; text-align: left;">Status</th>
-                <th style="padding: 12px; text-align: center;">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for f in cloud_status.files %}
-              <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-                <td style="padding: 12px;">{{ f.original_name }}</td>
-                <td style="padding: 12px; color: #94a3b8;">{{ f.folder or 'Root' }}</td>
-                <td style="padding: 12px; color: #94a3b8;">{{ f.size_formatted }}</td>
-                <td style="padding: 12px;">
-                  {% if f.status == 'synced' %}
-                  <span
-                    style="background: rgba(56, 189, 248, 0.2); color: #38bdf8; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">Synced</span>
-                  {% elif f.status == 'local_only' %}
-                  <span
-                    style="background: rgba(245, 158, 11, 0.2); color: #f59e0b; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">Local
-                    Only</span>
-                  {% elif f.status == 'cloud_only' %}
-                  <span
-                    style="background: rgba(239, 68, 68, 0.2); color: #ef4444; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">Cloud
-                    Only</span>
-                  {% endif %}
-                </td>
-                <td style="padding: 12px; text-align: center; display: flex; justify-content: center; gap: 8px;">
-                  {% if f.status == 'local_only' %}
-                  <form action="/cloud/push" method="post" style="display:inline;">
-                    <input type="hidden" name="rel_key" value="{{ f.key }}">
-                    <button type="submit" style="padding: 6px 10px; font-size: 12px; background: #38bdf8;">Push</button>
-                  </form>
-                  {% endif %}
-                  {% if f.status == 'cloud_only' %}
-                  <form action="/cloud/pull" method="post" style="display:inline;">
-                    <input type="hidden" name="rel_key" value="{{ f.key }}">
-                    <button type="submit"
-                      style="padding: 6px 10px; font-size: 12px; background: #10b981; color: white;">Pull</button>
-                  </form>
-                  {% endif %}
-                  {% if f.status == 'synced' or f.status == 'cloud_only' %}
-                  <form action="/cloud/delete_cloud" method="post" style="display:inline;"
-                    onsubmit="return confirm('Delete from cloud? Local copy will remain.');">
-                    <input type="hidden" name="rel_key" value="{{ f.key }}">
-                    <button type="submit"
-                      style="padding: 6px 10px; font-size: 12px; background: #ef4444; color: white;">Delete from
-                      Cloud</button>
-                  </form>
-                  {% endif %}
-                </td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% else %}
-        <p style="text-align:center; color:#94a3b8; padding: 40px;">No files found in storage.</p>
-        {% endif %}
-        {% else %}
-        <div
-          style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); padding: 20px; border-radius: 8px; text-align: center; color: #f8fafc;">
-          <h3 style="color: #ef4444; margin-bottom: 10px;">Cloud Storage Not Connected</h3>
-          <p>Backblaze B2 credentials are missing or invalid in your .env configuration.</p>
-        </div>
-        {% endif %}
-      </section>
-    </section>
-
-    <!-- Logout -->
-    <div class="logout">
-      <a href="{{ url_for('logout') }}">Logout</a>
+        </main>
     </div>
-  </div>
-
-  <!-- Move Modal -->
-  <div id="moveModal" class="modal">
-    <div class="modal-content">
-      <h3>Move Files To:</h3>
-      <select id="targetFolder">
-        <option value="">Root Directory</option>
-        {% for folder in folders %}
-        <option value="{{ (current_folder + '/' + folder) if current_folder else folder }}">{{ folder }}</option>
-        {% endfor %}
-      </select>
-      <div class="modal-buttons">
-        <button onclick="closeMoveModal()" style="background: #999;">Cancel</button>
-        <button onclick="confirmMove()">Move</button>
-      </div>
-    </div>
-  </div>
 </body>
 
 </html>

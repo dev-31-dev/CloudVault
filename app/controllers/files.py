@@ -13,6 +13,11 @@ from app.models import *
 from app.services import *
 from Crypto.Random import get_random_bytes
 
+# In-memory set of filenames confirmed to have no cached preview.
+# Prevents repeated B2 lookups for old files on every dashboard render.
+# Cleared automatically on server restart (acceptable — Render restarts periodically).
+_preview_miss_cache: set = set()
+
 @app.route('/move_file/<filename>', methods=['POST'])
 def move_file(filename):
     if 'username' not in session:
@@ -259,35 +264,41 @@ def serve_cached_preview(filename):
     if "username" not in session:
         return redirect(url_for("login_user"))
 
-    key = derive_key("cache", "vault")
+    ext = request.args.get('ext')
+    
+    # Skip the expensive B2 lookup immediately for filenames we already know have no preview.
+    if filename in _preview_miss_cache and not ext:
+        return "Cache not found", 404
 
+    key = derive_key("cache", "vault")
     target = None
     mime = None
-    
-    # Define possible preview files
-    possible_previews = [
-        (filename + "_thumb.jpg.e", "image/jpeg"),
-        (filename + "_strip.jpg.e", "image/jpeg"),
-        (filename + "_grid.jpg.e", "image/jpeg"),
-        (filename + "_preview.mp4.e", "video/mp4")
-    ]
-    
+
+    if ext:
+        possible_previews = [(filename + ext, "video/mp4" if "mp4" in ext else "image/jpeg")]
+    else:
+        possible_previews = [
+            (filename + "_thumb.jpg.e", "image/jpeg"),
+            (filename + "_strip.jpg.e", "image/jpeg"),
+            (filename + "_grid.jpg.e",  "image/jpeg"),
+            (filename + "_preview.mp4.e", "video/mp4"),
+        ]
+
     for cache_file, preview_mime in possible_previews:
-        # Check local first
         local_path = os.path.join(cache_dir, cache_file)
         if os.path.exists(local_path):
             target = local_path
             mime = preview_mime
             break
-        # Try B2
         elif s3_client:
             if download_cache_from_b2(cache_file):
                 target = local_path
                 mime = preview_mime
                 break
-    
+
     if not target:
-        print(f"Cache not found for: {filename}")
+        # Record this miss so we don't hit B2 again until the server restarts.
+        _preview_miss_cache.add(filename)
         return "Cache not found", 404
     
     # Generate ETag from file modification time + size for browser caching
@@ -401,5 +412,12 @@ def client_viewer(filename):
     if 'username' not in session:
         return redirect(url_for('login_user'))
     folder = request.args.get('folder', '')
-    return render_template('viewer.html', filename=filename, folder=folder)
+    return render_template(
+        'viewer.html',
+        filename=filename,
+        folder=folder,
+        share_token=None,
+        share_secret=None,
+        session_username=session['username']
+    )
 
