@@ -86,17 +86,17 @@
             document.getElementById('cloudUploadInput').click();
         }
 
-        /* -----------------------------------------------
+        /* 
            Upload with client-side preview generation
            Canvas grabs a frame/thumbnail before submit
-        ----------------------------------------------- */
+        */
         function submitUploadWhenSelected(input) {
             if (!input.files || !input.files.length) return;
 
             const form = document.getElementById('cloudUploadForm');
             const files = Array.from(input.files);
-            const imageTypes = ['image/jpeg','image/png','image/gif','image/webp','image/bmp'];
-            const videoTypes = ['video/mp4','video/webm','video/quicktime','video/x-msvideo'];
+            const imageTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp'];
+            const videoTypes = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo'];
 
             // We collect all preview blobs before submitting
             const previews = []; // [{index, blob, kind}]
@@ -150,7 +150,7 @@
                     video.preload = 'metadata';
                     video.muted = true;
                     const url = URL.createObjectURL(file);
-                    
+
                     const frames = 9;
                     let currentFrame = 0;
                     const canvas = document.createElement('canvas');
@@ -226,7 +226,7 @@
                     try {
                         const data = JSON.parse(xhr.responseText);
                         if (data.message) errMsg = data.message;
-                    } catch (e) {}
+                    } catch (e) { }
                     text.textContent = errMsg;
                     dismissBtn.style.display = 'block';
                 }
@@ -247,9 +247,7 @@
             window.location.reload();
         }
 
-        /* -----------------------------------------------
-           Share modal — opens with file context loaded
-        ----------------------------------------------- */
+        /* Share modal — opens with file context loaded */
         let _shareFilename = '', _shareFolder = '';
 
         function openShareModal(filename, folder, originalName) {
@@ -295,7 +293,7 @@
             return true;
         }
 
-        /* --- Selection helpers --- */
+        /* Selection helpers */
         function selectedFiles() {
             return Array.from(document.querySelectorAll('.file-select:checked')).filter((input) => {
                 const section = input.closest('.cloud-section');
@@ -375,7 +373,7 @@
             if (selected.length !== fileInputs.length) { alert('Folders cannot be moved currently.'); return; }
             const target = prompt('Move selected files to folder (leave blank for root)');
             if (target === null) return;
-            
+
             const form = document.getElementById('bulkActionForm');
             form.action = "{{ url_for('cloud_files_bulk_move') }}";
             form.innerHTML = `<input type="hidden" name="current_folder" value="{{ current_folder }}"><input type="hidden" name="target_folder" value="${target.trim()}">`;
@@ -399,6 +397,19 @@
         document.addEventListener('click', () => {
             document.querySelectorAll('.tile-actions').forEach((item) => item.hidden = true);
         });
+
+        function toggleSidebar() {
+            const sidebar = document.querySelector('aside');
+            const backdrop = document.getElementById('sidebar-backdrop');
+            if (sidebar && backdrop) {
+                sidebar.classList.toggle('open');
+                if (sidebar.classList.contains('open')) {
+                    backdrop.classList.add('show');
+                } else {
+                    backdrop.classList.remove('show');
+                }
+            }
+        }
     </script>
     <style>
         body {
@@ -646,7 +657,8 @@
         }
 
         .cloud-tile {
-            position: relative;  /* needed so the absolute-position checkbox anchors here */
+            position: relative;
+            /* needed so the absolute-position checkbox anchors here */
             background-color: white;
             border-radius: 12px;
             box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
@@ -672,7 +684,7 @@
             object-fit: cover;
         }
 
-        /* --- Strip Preview Animation --- */
+        /* Strip Preview Animation */
         .strip-preview {
             width: 100% !important;
             height: 100% !important;
@@ -681,17 +693,22 @@
             animation: play-strip 3s steps(8) infinite;
             animation-play-state: paused;
         }
-        
+
         .cloud-tile:hover .strip-preview,
         .cloud-tile:focus-within .strip-preview,
         .cloud-tile:active .strip-preview,
         .cloud-tile:has(.file-select:checked) .strip-preview {
             animation-play-state: running;
         }
-        
+
         @keyframes play-strip {
-            0% { object-position: 0% center; }
-            100% { object-position: 100% center; }
+            0% {
+                object-position: 0% center;
+            }
+
+            100% {
+                object-position: 100% center;
+            }
         }
 
         .tile-status {
@@ -901,71 +918,159 @@
             font-weight: 700;
         }
 
-        /* ---- Share Modal ---- */
+        /* Share Modal */
         #shareModal {
             position: fixed;
             inset: 0;
             z-index: 50;
             display: grid;
             place-items: center;
-            background: rgba(0,0,0,0.35);
+            background: rgba(0, 0, 0, 0.35);
         }
-        #shareModal[hidden] { display: none; }
+
+        #shareModal[hidden] {
+            display: none;
+        }
+
         #shareBox {
             width: min(480px, calc(100% - 32px));
             background: white;
             border-radius: 16px;
             padding: 28px;
-            box-shadow: 0 24px 60px rgba(0,0,0,0.2);
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.2);
         }
-        #shareBox h3 { margin: 0 0 6px; font-size: 18px; }
-        #shareBox .share-subtitle { color: #8a8a8a; font-size: 13px; margin: 0 0 20px; }
-        .share-field { margin-bottom: 16px; }
-        .share-field label { display: block; font-size: 13px; font-weight: 600; color: #444; margin-bottom: 6px; }
+
+        #shareBox h3 {
+            margin: 0 0 6px;
+            font-size: 18px;
+        }
+
+        #shareBox .share-subtitle {
+            color: #8a8a8a;
+            font-size: 13px;
+            margin: 0 0 20px;
+        }
+
+        .share-field {
+            margin-bottom: 16px;
+        }
+
+        .share-field label {
+            display: block;
+            font-size: 13px;
+            font-weight: 600;
+            color: #444;
+            margin-bottom: 6px;
+        }
+
         .share-field input[type=datetime-local],
         .share-field input[type=number],
         .share-field select {
-            width: 100%; box-sizing: border-box;
-            border: 1px solid #e5e5e5; border-radius: 8px;
-            padding: 9px 12px; font-size: 14px; background: #fafafa;
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid #e5e5e5;
+            border-radius: 8px;
+            padding: 9px 12px;
+            font-size: 14px;
+            background: #fafafa;
         }
-        .share-toggle {
-            display: flex; align-items: center; justify-content: space-between;
-            padding: 10px 0; border-bottom: 1px solid #f0f0f0;
-        }
-        .share-toggle:last-of-type { border-bottom: none; }
-        .share-toggle span { font-size: 14px; }
-        .share-toggle small { color: #8a8a8a; font-size: 12px; display: block; }
-        .toggle-switch {
-            position: relative; width: 44px; height: 24px; flex-shrink: 0;
-        }
-        .toggle-switch input { opacity: 0; width: 0; height: 0; }
-        .toggle-slider {
-            position: absolute; inset: 0; background: #d9d9d9;
-            border-radius: 24px; cursor: pointer; transition: background 0.2s;
-        }
-        .toggle-slider:before {
-            content: ''; position: absolute;
-            width: 18px; height: 18px; left: 3px; bottom: 3px;
-            background: white; border-radius: 50%; transition: transform 0.2s;
-        }
-        .toggle-switch input:checked + .toggle-slider { background: #ff784b; }
-        .toggle-switch input:checked + .toggle-slider:before { transform: translateX(20px); }
-        #shareModalButtons {
-            display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px;
-        }
-        #shareModalButtons button {
-            border-radius: 20px; padding: 10px 22px; font-size: 14px; font-weight: 600; cursor: pointer;
-        }
-        #shareModalButtons .btn-cancel {
-            border: 1px solid #d9d9d9; background: white; color: #333;
-        }
-        #shareModalButtons .btn-share {
-            border: none; background: #ff784b; color: white;
-        }
-        #shareModalButtons .btn-share:hover { background: #e8622a; }
 
-        /* ---- Shared-file tile extras ---- */
+        .share-toggle {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 0;
+            border-bottom: 1px solid #f0f0f0;
+        }
+
+        .share-toggle:last-of-type {
+            border-bottom: none;
+        }
+
+        .share-toggle span {
+            font-size: 14px;
+        }
+
+        .share-toggle small {
+            color: #8a8a8a;
+            font-size: 12px;
+            display: block;
+        }
+
+        .toggle-switch {
+            position: relative;
+            width: 44px;
+            height: 24px;
+            flex-shrink: 0;
+        }
+
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .toggle-slider {
+            position: absolute;
+            inset: 0;
+            background: #d9d9d9;
+            border-radius: 24px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .toggle-slider:before {
+            content: '';
+            position: absolute;
+            width: 18px;
+            height: 18px;
+            left: 3px;
+            bottom: 3px;
+            background: white;
+            border-radius: 50%;
+            transition: transform 0.2s;
+        }
+
+        .toggle-switch input:checked+.toggle-slider {
+            background: #ff784b;
+        }
+
+        .toggle-switch input:checked+.toggle-slider:before {
+            transform: translateX(20px);
+        }
+
+        #shareModalButtons {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            margin-top: 24px;
+        }
+
+        #shareModalButtons button {
+            border-radius: 20px;
+            padding: 10px 22px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        #shareModalButtons .btn-cancel {
+            border: 1px solid #d9d9d9;
+            background: white;
+            color: #333;
+        }
+
+        #shareModalButtons .btn-share {
+            border: none;
+            background: #ff784b;
+            color: white;
+        }
+
+        #shareModalButtons .btn-share:hover {
+            background: #e8622a;
+        }
+
+        /* Shared-file tile extras */
         .share-badge {
             display: inline-flex;
             align-items: center;
@@ -976,9 +1081,22 @@
             border-radius: 20px;
             margin-right: 4px;
         }
-        .share-badge.views  { background: #e8f4fd; color: #2563eb; }
-        .share-badge.expiry { background: #fef3c7; color: #92400e; }
-        .share-badge.noexp  { background: #f0fdf4; color: #166534; }
+
+        .share-badge.views {
+            background: #e8f4fd;
+            color: #2563eb;
+        }
+
+        .share-badge.expiry {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .share-badge.noexp {
+            background: #f0fdf4;
+            color: #166534;
+        }
+
         .share-url-bar {
             display: flex;
             align-items: center;
@@ -991,12 +1109,14 @@
             color: #555;
             overflow: hidden;
         }
+
         .share-url-bar span {
             flex: 1;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
+
         .share-url-bar button {
             flex-shrink: 0;
             border: none;
@@ -1008,7 +1128,11 @@
             font-weight: 600;
             cursor: pointer;
         }
-        .share-url-bar button:hover { background: #e8622a; }
+
+        .share-url-bar button:hover {
+            background: #e8622a;
+        }
+
         .shared-tile-preview {
             background: linear-gradient(135deg, #fff2ed 0%, #ffe4d6 100%);
             color: #ff784b;
@@ -1020,7 +1144,7 @@
             font-size: 14px;
         }
 
-        /* --- UI Progress Bar --- */
+        /* UI Progress Bar */
         #upload-progress-container {
             position: fixed;
             bottom: 24px;
@@ -1029,7 +1153,7 @@
             background: white;
             padding: 16px 24px;
             border-radius: 12px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
             display: none;
             flex-direction: column;
             gap: 12px;
@@ -1079,12 +1203,184 @@
             background: #ff784b;
             transition: width 0.2s ease-out;
         }
+
+        /* Mobile Overrides */
+        @media (max-width: 768px) {
+            #mobile-menu-btn {
+                display: block !important;
+            }
+
+            #sidebar-backdrop {
+                display: none;
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                background: rgba(0, 0, 0, 0.5);
+                z-index: 40;
+            }
+
+            #sidebar-backdrop.show {
+                display: block;
+            }
+
+            aside {
+                position: fixed;
+                top: 0;
+                left: -280px;
+                width: 260px;
+                height: 100vh;
+                z-index: 50;
+                transition: left 0.3s ease;
+                box-sizing: border-box;
+                border-right: none;
+                padding-top: 24px;
+            }
+
+            aside.open {
+                left: 0;
+            }
+
+            body {
+                display: flex;
+                flex-direction: column;
+                height: 100vh;
+            }
+
+            #app-container {
+                display: block;
+                height: auto;
+                flex: 1;
+                overflow: hidden;
+                position: relative;
+            }
+
+            main {
+                height: 100%;
+                padding: 16px;
+                box-sizing: border-box;
+                overflow-y: auto;
+            }
+
+            nav {
+                flex-wrap: wrap;
+                padding: 12px 16px;
+                gap: 12px;
+                flex-shrink: 0;
+            }
+
+            #search-container {
+                order: 3;
+                width: 100%;
+                max-width: 100%;
+                flex-basis: 100%;
+            }
+
+            #logout-container {
+                gap: 8px;
+            }
+
+            #logout-container p {
+                display: none;
+            }
+
+            .tile-row {
+                grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+                gap: 12px;
+            }
+
+            .cloud-tile {
+                padding: 10px;
+            }
+
+            .tile-preview {
+                height: 90px;
+            }
+
+            #main-top-bar {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 12px;
+            }
+
+            #main-top-buttons {
+                width: 100%;
+                overflow-x: auto;
+                padding-bottom: 4px;
+                display: flex;
+            }
+
+            #main-top-buttons button {
+                white-space: nowrap;
+            }
+
+            #shareBox,
+            #shareUploadBox {
+                width: 90%;
+                padding: 20px;
+                max-height: 90vh;
+                overflow-y: auto;
+            }
+
+            #upload-progress-container {
+                width: calc(100% - 32px);
+                bottom: 16px;
+            }
+
+            #mobile-fab-container {
+                display: none;
+                position: fixed;
+                bottom: 24px;
+                right: 24px;
+                flex-direction: column;
+                gap: 16px;
+                z-index: 1000;
+                /* Increased z-index to be safe */
+            }
+
+            /* Mobile FABs */
+            @media (max-width: 768px) {
+                #mobile-fab-container {
+                    display: flex !important;
+                }
+            }
+
+            .fab {
+                width: 56px;
+                height: 56px;
+                border-radius: 28px;
+                border: none;
+                background-color: #ff784b;
+                color: white;
+                font-size: 24px;
+                box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                transition: transform 0.2s, background-color 0.2s;
+                text-decoration: none;
+            }
+
+            .fab:active {
+                transform: scale(0.92);
+            }
+
+            #fab-new-folder {
+                background-color: white;
+                color: black;
+                border: 1px solid #e5e5e5;
+                font-size: 20px;
+            }
     </style>
 </head>
 
 <body>
     <nav>
         <div id="logo-container">
+            <button id="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Menu"
+                style="display: none; background: none; border: none; font-size: 24px; cursor: pointer; padding: 0; margin-right: 8px;">☰</button>
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
                 stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
@@ -1102,6 +1398,7 @@
         </div>
     </nav>
     <div id="app-container">
+        <div id="sidebar-backdrop" onclick="toggleSidebar()"></div>
         <aside>
             <ul id="sidebar-menu">
                 <li class="active" data-category="all" onclick="setCategory('all')">My Files</li>
@@ -1182,13 +1479,15 @@
                     <img src="{{ url_for('serve_cached_preview', filename=file.filename) }}{{ ('?ext=' ~ file.preview_ext) if file.preview_ext else '' }}"
                         alt="{{ file.original_name }}"
                         onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-                    <span style="display:none;font-size:36px;align-items:center;justify-content:center;">&#128247;</span>
+                    <span
+                        style="display:none;font-size:36px;align-items:center;justify-content:center;">&#128247;</span>
                     {% elif kind == 'video' %}
                     <img src="{{ url_for('serve_cached_preview', filename=file.filename) }}{{ ('?ext=' ~ file.preview_ext) if file.preview_ext else '' }}"
                         alt="{{ file.original_name }}"
                         onload="if(this.naturalWidth/this.naturalHeight > 4) this.classList.add('strip-preview');"
                         onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-                    <span style="display:none;font-size:36px;align-items:center;justify-content:center;">&#127909;</span>
+                    <span
+                        style="display:none;font-size:36px;align-items:center;justify-content:center;">&#127909;</span>
                     <span style="position:absolute;font-size:26px;pointer-events:none;">&#9654;</span>
                     {% elif kind == 'audio' %}
                     <span style="font-size:36px;">&#127925;</span>
@@ -1248,14 +1547,20 @@
                 <div class="tile-row">
                     {% for folder in cloud_library.folders %}
                     <div class="cloud-tile folder-tile" data-name="{{ folder.name }}" data-extension="folder">
-                        <input class="file-select" type="checkbox" value="{{ folder.path }}" data-is-folder="1" onclick="event.stopPropagation(); updateSelectionBar()">
-                        <div class="tile-preview" onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">Folder</div>
-                        <h4 title="{{ folder.name }}" onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">{{ folder.name }}</h4>
+                        <input class="file-select" type="checkbox" value="{{ folder.path }}" data-is-folder="1"
+                            onclick="event.stopPropagation(); updateSelectionBar()">
+                        <div class="tile-preview"
+                            onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">Folder
+                        </div>
+                        <h4 title="{{ folder.name }}"
+                            onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">{{
+                            folder.name }}</h4>
                         <p>Backblaze B2 folder</p>
                         <div class="tile-footer">
                             <span class="tile-owner">Cloud</span>
                             <div class="tile-actions" hidden onclick="event.stopPropagation()">
-                                <form action="{{ url_for('cloud_file_delete') }}" method="post" onsubmit="return confirm('Permanently delete this folder and all its contents?')">
+                                <form action="{{ url_for('cloud_file_delete') }}" method="post"
+                                    onsubmit="return confirm('Permanently delete this folder and all its contents?')">
                                     <input type="hidden" name="selected_dirs" value="{{ folder.path }}">
                                     <input type="hidden" name="current_folder" value="{{ current_folder }}">
                                     <button type="submit" style="color:#e53e3e;">Delete Folder</button>
@@ -1355,8 +1660,8 @@
 
                         <!-- Shared tile preview — clicking opens the share link in a new tab -->
                         <div class="tile-preview shared-tile-preview"
-                            onclick="window.open('{{ share.share_url }}', '_blank')"
-                            style="cursor:pointer;" title="Open shared link">
+                            onclick="window.open('{{ share.share_url }}', '_blank')" style="cursor:pointer;"
+                            title="Open shared link">
                             <span>{{ ext|upper }}</span>
                         </div>
 
@@ -1400,7 +1705,8 @@
                 <div style="padding: 40px 0; text-align: center; color: #8a8a8a;">
                     <div style="font-size: 40px; margin-bottom: 12px;">🔗</div>
                     <p style="font-size: 15px; font-weight: 500;">No shared links yet</p>
-                    <p style="font-size: 13px;">Use the ··· menu on any file and choose <strong>Share</strong> to create a link.</p>
+                    <p style="font-size: 13px;">Use the ··· menu on any file and choose <strong>Share</strong> to create
+                        a link.</p>
                 </div>
                 {% endif %}
             </section>
@@ -1454,7 +1760,8 @@
     <div id="upload-progress-container">
         <div id="upload-progress-header">
             <span id="upload-progress-text">Uploading...</span>
-            <button id="upload-progress-dismiss" onclick="dismissUploadProgress()" style="display: none;">&times;</button>
+            <button id="upload-progress-dismiss" onclick="dismissUploadProgress()"
+                style="display: none;">&times;</button>
         </div>
         <div id="upload-progress-track">
             <div id="upload-progress-bar"></div>
@@ -1476,6 +1783,16 @@
             });
         });
     </script>
+
+    <!-- Floating Action Buttons for Mobile -->
+    <div id="mobile-fab-container">
+        <button class="fab" id="fab-new-folder" onclick="createFolderInCurrentDirectory()" title="New Folder">
+            📁
+        </button>
+        <button class="fab" id="fab-upload" onclick="uploadFilesInCurrentDirectory()" title="Upload Files">
+            +
+        </button>
+    </div>
 </body>
 
 </html>

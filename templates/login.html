@@ -120,6 +120,63 @@
             0%, 100% { filter: drop-shadow(0 0 0px rgba(255,255,255,0)); }
             50% { filter: drop-shadow(0 0 15px rgba(255,255,255,0.4)); }
         }
+        @media (max-width: 768px) {
+            #fullwindow {
+                grid-template-columns: 1fr;
+                height: auto;
+                display: flex;
+                flex-direction: column;
+            }
+            #lefthalf {
+                height: 100vh;
+                width: 100%;
+            }
+            #righthalf {
+                height: 100vh;
+                width: 100%;
+                padding: 40px 20px;
+                box-sizing: border-box;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+            }
+            #topright {
+                position: relative;
+                top: auto;
+                right: auto;
+                margin-bottom: 30px;
+                text-align: center;
+            }
+            #loginbox {
+                width: 100%;
+                max-width: 320px;
+                margin: 0 auto;
+            }
+            html {
+                scroll-behavior: smooth;
+            }
+            #righthalf {
+                animation: slideUp 0.8s ease-out;
+            }
+            @keyframes slideUp {
+                from { opacity: 0; transform: translateY(50px); }
+                to { opacity: 1; transform: translateY(0); }
+            }
+            /* Add scroll down hint for mobile */
+            #scrolldown-hint {
+                display: block !important;
+                margin-top: 30px;
+                color: white;
+                font-size: 24px;
+                animation: bounce 2s infinite;
+                cursor: pointer;
+            }
+            @keyframes bounce {
+                0%, 20%, 50%, 80%, 100% { transform: translateY(0); }
+                40% { transform: translateY(-10px); }
+                60% { transform: translateY(-5px); }
+            }
+        }
     </style>
 </head>
 <body>
@@ -131,6 +188,9 @@
         </div>
         <div id="header">
             <h1 id="leftheader">CloudVault makes file storage simple</h1>
+        </div>
+        <div id="scrolldown-hint" style="display: none;" onclick="document.getElementById('righthalf').scrollIntoView({behavior: 'smooth'})">
+            ▼
         </div>
     </div>
 
