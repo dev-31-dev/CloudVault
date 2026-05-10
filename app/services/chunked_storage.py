@@ -152,16 +152,45 @@ def upload_bytes_to_b2_with_retries(body: bytes, b2_key: str, log_extra: dict[st
 # Delete all B2 objects that share a specific key prefix
 def delete_b2_objects_with_prefix(prefix: str) -> None:
     if not config.s3_client or not config.B2_BUCKET_NAME:
+        print(f"DELETE TRACE: S3 client or B2_BUCKET_NAME missing.", flush=True)
         return
+    print(f"DELETE TRACE: Starting delete_b2_objects_with_prefix for prefix: {prefix}", flush=True)
     try:
-        paginator = config.s3_client.get_paginator("list_objects_v2")
+        paginator = config.s3_client.get_paginator("list_object_versions")
+        total_deleted = 0
         for page in paginator.paginate(Bucket=config.B2_BUCKET_NAME, Prefix=prefix):
-            contents = page.get("Contents") or []
-            if not contents:
+            versions = page.get("Versions") or []
+            markers = page.get("DeleteMarkers") or []
+            all_objects = versions + markers
+            
+            print(f"DELETE TRACE: Found {len(all_objects)} versions/markers in page for prefix {prefix}", flush=True)
+            if not all_objects:
                 continue
-            delete_payload = {"Objects": [{"Key": o["Key"]} for o in contents]}
-            config.s3_client.delete_objects(Bucket=config.B2_BUCKET_NAME, Delete=delete_payload)
+            
+            objects_to_delete = []
+            for o in all_objects:
+                obj = {"Key": o["Key"]}
+                if "VersionId" in o:
+                    obj["VersionId"] = o["VersionId"]
+                objects_to_delete.append(obj)
+                
+            delete_payload = {"Objects": objects_to_delete}
+            print(f"DELETE TRACE: Deleting payload: {delete_payload}", flush=True)
+            
+            resp = config.s3_client.delete_objects(Bucket=config.B2_BUCKET_NAME, Delete=delete_payload)
+            print(f"DELETE TRACE: B2 delete_objects response: {resp}", flush=True)
+            
+            if "Errors" in resp and resp["Errors"]:
+                logger.warning("b2_delete_objects_partial_failure prefix=%s errors=%s", prefix, resp["Errors"])
+                print(f"DELETE TRACE: WARNING! B2 returned errors: {resp['Errors']}", flush=True)
+            
+            deleted = resp.get("Deleted", [])
+            total_deleted += len(deleted)
+            print(f"DELETE TRACE: Successfully deleted {len(deleted)} objects in this page.", flush=True)
+            
+        print(f"DELETE TRACE: Finished deleting {total_deleted} total versions/markers for prefix: {prefix}", flush=True)
     except Exception as exc:
+        print(f"DELETE TRACE: EXCEPTION in delete_b2_objects_with_prefix: {exc}", flush=True)
         logger.warning("b2_prefix_delete_failed prefix=%s err=%s", prefix, exc)
 
 # Retrieve the encrypted manifest from local disk or B2

@@ -125,6 +125,33 @@ def _delete_files(username, filenames, folder):
     from app.services.file_ops import delete_files_helper
     return delete_files_helper(username, filenames, folder)
 
+def _delete_folder_complete(username, folder_path):
+    import shutil
+    from app.services.chunked_storage import delete_b2_objects_with_prefix
+    from app.models.files import delete_files_in_folder
+    
+    folder_path = (folder_path or "").strip("/")
+    if not folder_path:
+        return
+        
+    # Local delete
+    user_folder = os.path.join(config.USERS_DIR, username)
+    for ftype in ("encrypted", "decrypted"):
+        p = os.path.join(user_folder, ftype, folder_path)
+        if os.path.isdir(p):
+            try:
+                shutil.rmtree(p)
+            except Exception:
+                pass
+                
+    # B2 Delete
+    if config.s3_client:
+        b2_prefix = f"{username}/encrypted/{folder_path}/"
+        delete_b2_objects_with_prefix(b2_prefix)
+        
+    # DB Delete
+    delete_files_in_folder(username, folder_path)
+
 # Move files from one folder to another
 def _move_files(username, filenames, src_folder, tgt_folder):
     from app.services.file_ops import move_files_helper
@@ -249,7 +276,7 @@ async def dashboard(request: Request, folder: str = "", sort: str = "name"):
     image_exts = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg"}
     video_exts = {".mp4", ".webm", ".mov", ".mkv", ".avi"}
     audio_exts = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
-    cloud_library = {"folders": [], "images": [], "videos": [], "audio": [], "documents": [], "trash": []}
+    cloud_library = {"folders": [], "images": [], "videos": [], "audio": [], "documents": []}
     folder_names: dict[str, str] = {}
     cc_clean = (current_folder or "").strip("/")
     cp2 = f"{cc_clean}/" if cc_clean else ""
@@ -487,6 +514,7 @@ async def cloud_file_delete(
     filename: list[str] = Form(default=[]),
     selected_files: list[str] = Form(default=[]),
     selected_folders: list[str] = Form(default=[]),
+    selected_dirs: list[str] = Form(default=[]),
 ):
     redir = require_login(request)
     if redir:
@@ -494,11 +522,21 @@ async def cloud_file_delete(
 
     username = request.session["username"]
     filenames = filename or selected_files
+    deleted_items = 0
+    
     if filenames:
         for i, fn in enumerate(filenames):
             ff = selected_folders[i] if i < len(selected_folders) else current_folder
             await run_sync(_delete_files, username, [fn], ff)
-        flash(request, f"Deleted {len(filenames)} file(s).")
+            deleted_items += 1
+            
+    if selected_dirs:
+        for d in selected_dirs:
+            await run_sync(_delete_folder_complete, username, d)
+            deleted_items += 1
+
+    if deleted_items > 0:
+        flash(request, f"Deleted {deleted_items} item(s).")
 
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 

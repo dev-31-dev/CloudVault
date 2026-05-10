@@ -94,6 +94,7 @@ def share_is_expired(expires_at):
 
 # Batch delete files from local disk, B2, and the database
 def delete_files_helper(username, files_list, current_folder):
+    print(f"DELETE TRACE [START]: delete_files_helper called for user '{username}', files: {files_list}, folder: '{current_folder}'", flush=True)
     user_folder = os.path.join(users_dir, username)
     enc_folder = (
         os.path.join(user_folder, "encrypted", current_folder)
@@ -117,15 +118,17 @@ def delete_files_helper(username, files_list, current_folder):
 
         if config.s3_client:
             storage_prefix = row.get("storage_prefix")
+            manifest_key = row.get("manifest_key")
+            
+            print(f"DELETE TRACE: filename={filename}, storage_prefix={storage_prefix}, manifest_key={manifest_key}", flush=True)
+
             if storage_prefix:
                 delete_b2_objects_with_prefix(storage_prefix)
             
             preview_key = row.get("preview_key")
             if preview_key:
-                try:
-                    config.s3_client.delete_object(Bucket=B2_BUCKET_NAME, Key=preview_key)
-                except Exception as e:
-                    print(f"B2 delete failed for preview {preview_key}: {e}")
+                print(f"DELETE TRACE: Deleting preview key {preview_key} using version-aware logic.", flush=True)
+                delete_b2_objects_with_prefix(preview_key)
 
         db_delete_file(username, filename, current_folder)
 

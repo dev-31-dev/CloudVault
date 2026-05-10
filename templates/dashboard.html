@@ -37,8 +37,7 @@
             const cloudCategories = ['folders', 'documents', 'images', 'videos', 'audio'];
             const sidebarMap = {
                 all: 'My Files',
-                shared: 'Shared',
-                trash: 'Trash'
+                shared: 'Shared'
             };
             document.querySelectorAll('#sidebar-menu li').forEach((item) => {
                 item.classList.toggle('active', item.dataset.category === category);
@@ -53,13 +52,11 @@
                     section.hidden = section.dataset.category !== category;
                 }
             });
-            document.getElementById('main-top-buttons').hidden = ['shared', 'trash'].includes(category);
-            document.getElementById('cloud-controls').hidden = category === 'trash';
-            document.getElementById('trash-controls').hidden = category !== 'trash';
+            document.getElementById('main-top-buttons').hidden = ['shared'].includes(category);
+            document.getElementById('cloud-controls').hidden = false;
             const titleMap = {
                 all: "{{ current_folder.split('/')[-1] if current_folder else 'My Files' }}",
                 shared: "Shared",
-                trash: "Trash",
                 folders: "Folders",
                 documents: "Documents",
                 images: "Images",
@@ -322,11 +319,18 @@
 
         function submitSelected(action) {
             const selected = selectedFiles();
-            if (!selected.length) { alert('Select at least one file.'); return; }
+            if (!selected.length) { alert('Select at least one item.'); return; }
             const form = document.getElementById('bulkActionForm');
             form.action = action;
             form.innerHTML = `<input type="hidden" name="current_folder" value="{{ current_folder }}">`;
             selected.forEach((input) => {
+                if (input.dataset.isFolder === "1") {
+                    const field = document.createElement('input');
+                    field.type = 'hidden';
+                    field.name = 'selected_dirs';
+                    field.value = input.value;
+                    form.appendChild(field);
+                } else {
                     const field = document.createElement('input');
                     field.type = 'hidden';
                     field.name = 'selected_files';
@@ -337,7 +341,8 @@
                     folder.name = 'selected_folders';
                     folder.value = input.dataset.folder || '';
                     form.appendChild(folder);
-                });
+                }
+            });
             form.submit();
         }
 
@@ -355,32 +360,37 @@
         /* Download all currently selected files one by one */
         function downloadSelected() {
             const selected = selectedFiles();
-            if (!selected.length) { alert('Select at least one file.'); return; }
-            selected.forEach((input, i) => {
+            const fileInputs = selected.filter(i => i.dataset.isFolder !== "1");
+            if (!fileInputs.length) { alert('Select at least one file to download.'); return; }
+            if (selected.length !== fileInputs.length) { alert('Folders cannot be downloaded directly.'); }
+            fileInputs.forEach((input, i) => {
                 setTimeout(() => downloadFile(input.value, input.dataset.folder), i * 600);
             });
         }
 
         function moveSelected() {
+            const selected = selectedFiles();
+            const fileInputs = selected.filter(i => i.dataset.isFolder !== "1");
+            if (!fileInputs.length) { alert('Select at least one file to move.'); return; }
+            if (selected.length !== fileInputs.length) { alert('Folders cannot be moved currently.'); return; }
             const target = prompt('Move selected files to folder (leave blank for root)');
             if (target === null) return;
-            const selected = selectedFiles();
-            if (!selected.length) { alert('Select at least one file.'); return; }
+            
             const form = document.getElementById('bulkActionForm');
             form.action = "{{ url_for('cloud_files_bulk_move') }}";
             form.innerHTML = `<input type="hidden" name="current_folder" value="{{ current_folder }}"><input type="hidden" name="target_folder" value="${target.trim()}">`;
-            selected.forEach((input) => {
-                    const field = document.createElement('input');
-                    field.type = 'hidden';
-                    field.name = 'selected_files';
-                    field.value = input.value;
-                    form.appendChild(field);
-                    const folder = document.createElement('input');
-                    folder.type = 'hidden';
-                    folder.name = 'selected_folders';
-                    folder.value = input.dataset.folder || '';
-                    form.appendChild(folder);
-                });
+            fileInputs.forEach((input) => {
+                const field = document.createElement('input');
+                field.type = 'hidden';
+                field.name = 'selected_files';
+                field.value = input.value;
+                form.appendChild(field);
+                const folder = document.createElement('input');
+                folder.type = 'hidden';
+                folder.name = 'selected_folders';
+                folder.value = input.dataset.folder || '';
+                form.appendChild(folder);
+            });
             form.submit();
         }
 
@@ -817,17 +827,15 @@
             background: #f5f5f5;
         }
 
-        /* Cloud controls (Trash controls stay separate) */
-        #cloud-controls,
-        #trash-controls {
+        /* Cloud controls */
+        #cloud-controls {
             display: flex;
             gap: 10px;
             margin-bottom: 18px;
             flex-wrap: wrap;
         }
 
-        #cloud-controls button,
-        #trash-controls button {
+        #cloud-controls button {
             border: 1px solid #d9d9d9;
             border-radius: 20px;
             padding: 9px 14px;
@@ -1098,7 +1106,6 @@
             <ul id="sidebar-menu">
                 <li class="active" data-category="all" onclick="setCategory('all')">My Files</li>
                 <li data-category="shared" onclick="setCategory('shared')">Shared</li>
-                <li data-category="trash" onclick="setCategory('trash')">Trash</li>
             </ul>
             <p style="color: #666;">Quick Actions</p>
             <div id="quick-action-buttons">
@@ -1240,13 +1247,21 @@
                 </div>
                 <div class="tile-row">
                     {% for folder in cloud_library.folders %}
-                    <div class="cloud-tile folder-tile" data-name="{{ folder.name }}" data-extension="folder"
-                        onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">
-                        <div class="tile-preview">Folder</div>
-                        <h4 title="{{ folder.name }}">{{ folder.name }}</h4>
+                    <div class="cloud-tile folder-tile" data-name="{{ folder.name }}" data-extension="folder">
+                        <input class="file-select" type="checkbox" value="{{ folder.path }}" data-is-folder="1" onclick="event.stopPropagation(); updateSelectionBar()">
+                        <div class="tile-preview" onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">Folder</div>
+                        <h4 title="{{ folder.name }}" onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">{{ folder.name }}</h4>
                         <p>Backblaze B2 folder</p>
                         <div class="tile-footer">
                             <span class="tile-owner">Cloud</span>
+                            <div class="tile-actions" hidden onclick="event.stopPropagation()">
+                                <form action="{{ url_for('cloud_file_delete') }}" method="post" onsubmit="return confirm('Permanently delete this folder and all its contents?')">
+                                    <input type="hidden" name="selected_dirs" value="{{ folder.path }}">
+                                    <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                                    <button type="submit" style="color:#e53e3e;">Delete Folder</button>
+                                </form>
+                            </div>
+                            <button type="button" class="tile-menu" onclick="toggleTileMenu(this, event)">···</button>
                         </div>
                     </div>
                     {% endfor %}
