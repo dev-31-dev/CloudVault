@@ -1,9 +1,13 @@
+"""
+Database operations for files stored in Supabase.
+"""
 import config
 from .core import utc_now
 
+# Add or update a file record in the database
 def upsert_file(owner_username, stored_name, original_name, folder, size_bytes,
-                mime_type=None, encrypted_path=None, b2_key=None, encryption_version=2,
-                preview_ext=None):
+                mime_type=None, storage_prefix=None, manifest_key=None,
+                preview_key=None, chunk_count=None, preview_ext=None):
     folder = folder or ""
     if config.supabase is None:
         return None
@@ -15,9 +19,10 @@ def upsert_file(owner_username, stored_name, original_name, folder, size_bytes,
             "folder": folder,
             "size_bytes": size_bytes,
             "mime_type": mime_type,
-            "encrypted_path": encrypted_path,
-            "b2_key": b2_key,
-            "encryption_version": encryption_version,
+            "storage_prefix": storage_prefix,
+            "manifest_key": manifest_key,
+            "preview_key": preview_key,
+            "chunk_count": chunk_count,
             "preview_ext": preview_ext,
             "updated_at": utc_now(),
         }, on_conflict='owner_username,folder,stored_name').execute()
@@ -26,6 +31,7 @@ def upsert_file(owner_username, stored_name, original_name, folder, size_bytes,
         print(f"Supabase upsert_file error: {e}")
         return None
 
+# Get a file record by owner, name, and folder
 def get_file(owner_username, stored_name, folder=""):
     if config.supabase is None:
         return None
@@ -44,6 +50,7 @@ def get_file(owner_username, stored_name, folder=""):
         print(f"Supabase get_file error: {e}")
         return None
 
+# List all files for a user in a specific folder
 def list_files(owner_username, folder=""):
     if config.supabase is None:
         return []
@@ -61,6 +68,7 @@ def list_files(owner_username, folder=""):
         print(f"Supabase list_files error: {e}")
         return []
 
+# Get a file record by its unique database ID
 def get_file_by_id(file_id):
     if config.supabase is None:
         return None
@@ -71,6 +79,7 @@ def get_file_by_id(file_id):
         print(f"Supabase get_file_by_id error: {e}")
         return None
 
+# Delete a file record and its associated keys
 def delete_file(owner_username, stored_name, folder=""):
     folder = folder or ""
     if config.supabase is None:
@@ -89,6 +98,7 @@ def delete_file(owner_username, stored_name, folder=""):
     except Exception as e:
         print(f"Supabase delete_file error: {e}")
 
+# Delete all files within a specific folder prefix
 def delete_files_in_folder(owner_username, folder_prefix):
     folder_prefix = (folder_prefix or "").rstrip("/")
     if config.supabase is None:
@@ -116,6 +126,7 @@ def delete_files_in_folder(owner_username, folder_prefix):
     except Exception as e:
         print(f"Supabase delete_files_in_folder error: {e}")
 
+# Move a file to a different folder
 def move_file(owner_username, stored_name, current_folder, target_folder):
     current_folder = current_folder or ""
     target_folder = target_folder or ""
@@ -140,12 +151,8 @@ def move_file(owner_username, stored_name, current_folder, target_folder):
     except Exception as e:
         print(f"Supabase move_file error: {e}")
 
+# Save or update an encrypted file key for a user
 def upsert_file_key(owner_username, stored_name, folder, username, encrypted_file_key, access_role="owner"):
-    """
-    Signature changed from (file_id, username, ...) to
-    (owner_username, stored_name, folder, username, ...) to match the
-    Supabase file_keys_sync composite primary key.
-    """
     folder = folder or ""
     if config.supabase is None:
         return
@@ -161,12 +168,8 @@ def upsert_file_key(owner_username, stored_name, folder, username, encrypted_fil
     except Exception as e:
         print(f"Supabase upsert_file_key error: {e}")
 
+# Retrieve an encrypted file key for a specific user
 def get_file_key(owner_username, stored_name, folder, username):
-    """
-    Signature changed from (file_id, username) to
-    (owner_username, stored_name, folder, username) to match the
-    Supabase file_keys_sync composite primary key.
-    """
     if config.supabase is None:
         return None
     try:

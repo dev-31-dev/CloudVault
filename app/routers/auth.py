@@ -1,9 +1,5 @@
 """
-app/routers/auth.py
-
-Authentication routes: login, logout, register, admin panel.
-All I/O that touches Supabase or the file-system runs in a thread-pool
-executor so the event loop is never blocked.
+Authentication routes for login, logout, and registration.
 """
 from __future__ import annotations
 
@@ -14,7 +10,6 @@ from fastapi import APIRouter, BackgroundTasks, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 import bcrypt
 from werkzeug.security import check_password_hash
-from werkzeug.security import check_password_hash
 
 import config
 from app.core.dependencies import run_sync
@@ -23,16 +18,11 @@ from app.core.templates import templates
 
 router = APIRouter()
 
-
+# Verify a password against a stored hash
 def _verify_stored_password(password: str, stored_hash: str) -> tuple[bool, bool]:
-    """
-    Check password against Supabase hash. Returns (ok, needs_bcrypt_upgrade).
-    Legacy rows used Werkzeug (pbkdf2/scrypt); new rows use passlib bcrypt.
-    """
     if not stored_hash:
         return False, False
     try:
-        # Check if the hash looks like a bcrypt hash
         if stored_hash.startswith("$2b$") or stored_hash.startswith("$2a$") or stored_hash.startswith("$2y$"):
             if bcrypt.checkpw(password.encode("utf-8"), stored_hash.encode("utf-8")):
                 return True, False
@@ -45,51 +35,56 @@ def _verify_stored_password(password: str, stored_hash: str) -> tuple[bool, bool
         pass
     return False, False
 
-
+# Load all users from the database
 def _load_users():
-    from app.services.sync import load_users
-    return load_users()
+    from app.models.users import list_users
+    try:
+        return list_users()
+    except Exception as e:
+        print(f"Supabase load_users error: {e}")
+        return {}
 
+# Get storage usage for a specific user
 def _get_user_storage(username: str):
     from app.services.storage import get_user_storage_usage
     return get_user_storage_usage(username)
 
+# Get overall bucket usage
 def _get_bucket_usage():
     from app.services.misc import get_bucket_usage
     return get_bucket_usage()
 
+# Get egress bandwidth usage
 def _get_egress():
     from app.services.storage import get_egress_usage
     return get_egress_usage()
 
+# Get storage usage for all users
 def _get_all_storage(users):
     from app.services.misc import get_all_users_storage_usage
     return get_all_users_storage_usage(users)
 
-def _verify_and_cleanup(username: str, key: bytes):
-    from app.services.misc import verify_and_cleanup_on_login
-    verify_and_cleanup_on_login(username, key, config.USERS_DIR)
-
+# Ensure a user has E2EE keys generated
 def _ensure_e2ee(username: str, password: str):
     from app.services.crypto import ensure_user_e2ee_keys
     ensure_user_e2ee_keys(username, password)
 
+# Derive a master key from a username and password
 def _derive_key(username: str, password: str) -> bytes:
     from app.services.crypto import derive_key
     return derive_key(username, password)
 
+# Add or update a user in the database
 def _upsert_user(username: str, pw_hash: str):
     from app.models.users import upsert_user
     upsert_user(username, pw_hash)
 
+# Delete a user from the database
 def _delete_user(username: str):
     from app.models.users import delete_user
     delete_user(username)
 
-def _sync_b2():
-    from app.services.sync import sync_local_to_b2
-    return sync_local_to_b2()
-
+# Display the administrator control panel
 @router.get("/admin/panel", response_class=HTMLResponse)
 async def admin_panel(request: Request):
     if not is_admin(request):
@@ -117,6 +112,7 @@ async def admin_panel(request: Request):
         },
     )
 
+# Remove a user and their local files
 @router.post("/admin/remove_user")
 async def admin_remove_user(request: Request, username: str = Form(...)):
     if not is_admin(request):
@@ -131,30 +127,19 @@ async def admin_remove_user(request: Request, username: str = Form(...)):
 
     return RedirectResponse(url="/admin/panel", status_code=302)
 
-@router.post("/admin/sync_b2")
-async def admin_sync_b2(request: Request, background_tasks: BackgroundTasks):
-    if not is_admin(request):
-        return RedirectResponse(url="/login", status_code=302)
-
-    result = await run_sync(_sync_b2)
-    return HTMLResponse(
-        f"<h2>Sync Complete</h2>"
-        f"<p>Uploaded: {result.get('uploaded', 0)}</p>"
-        f"<p>Already in bucket: {result.get('skipped', 0)}</p>"
-        f"<p>Errors: {result.get('errors', 0)}</p>"
-        f"<a href='/admin/panel'>Back to Admin Panel</a>"
-    )
-
+# Immediately shut down the server
 @router.post("/admin/force_shutdown")
 async def admin_force_shutdown(request: Request):
     if not is_admin(request):
         return RedirectResponse(url="/login", status_code=302)
     os._exit(0)
 
+# Display the registration page
 @router.get("/register", response_class=HTMLResponse)
 async def register_page(request: Request):
     return templates.TemplateResponse("register.html", {"request": request})
 
+# Handle new user registration
 @router.post("/register")
 async def register_user(
     request: Request,
@@ -184,6 +169,7 @@ async def register_user(
 
     return RedirectResponse(url="/login", status_code=302)
 
+# Display the login page
 @router.get("/login", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 async def login_page(request: Request):
@@ -192,6 +178,7 @@ async def login_page(request: Request):
         {"request": request, "messages": get_flashed_messages(request)},
     )
 
+# Handle user login and session creation
 @router.post("/login")
 @router.post("/")
 async def login_user(
@@ -222,7 +209,7 @@ async def login_user(
         os.makedirs(os.path.join(user_folder, "encrypted"), exist_ok=True)
         os.makedirs(os.path.join(user_folder, "decrypted"), exist_ok=True)
 
-        await run_sync(_verify_and_cleanup, username, key)
+
         await run_sync(_ensure_e2ee, username, password)
 
         return RedirectResponse(url="/dashboard", status_code=302)
@@ -232,6 +219,7 @@ async def login_user(
         {"request": request, "error": "Invalid username or password"},
     )
 
+# Log out the user and clear their session
 @router.get("/logout")
 async def logout(request: Request):
     username = request.session.get("username")
@@ -242,6 +230,7 @@ async def logout(request: Request):
     request.session.clear()
     return RedirectResponse(url="/login", status_code=302)
 
+# Completely remove all files and folders in a directory
 def _wipe_dir(path: str):
     for root, dirs, files in os.walk(path, topdown=False):
         for f in files:

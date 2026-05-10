@@ -1,7 +1,5 @@
 """
-app/routers/shares.py
-
-Share link routes: create, revoke, view, download, API auth.
+Routes for managing and accessing shared file links.
 """
 from __future__ import annotations
 
@@ -9,7 +7,9 @@ import secrets
 from typing import Optional
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from urllib.parse import quote
+
+from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 
 import config
 from app.core.dependencies import run_sync
@@ -18,79 +18,72 @@ from app.core.templates import templates
 
 router = APIRouter()
 
+# Get details of a share link using its token
 def _get_share(token):
     from app.models.shares import get_share_link
     return get_share_link(token)
 
+# Get metadata for a specific file
 def _get_file(username, stored_name, folder):
     from app.models.files import get_file
     return get_file(username, stored_name, folder)
 
+# Retrieve the encryption key for a file for a specific user
 def _get_file_key_for_user(username, password, filename, folder):
     from app.services.misc import get_file_key_for_current_user
     return get_file_key_for_current_user(username, password, filename, folder)
 
+# Decrypt a file key that was shared via a link
 def _decrypt_share_key(enc_key, token, secret):
     from app.services.crypto import decrypt_file_key_for_share
     return decrypt_file_key_for_share(enc_key, token, secret)
 
+# Encrypt a file key for a new share link
 def _encrypt_key_for_share(file_key, token, secret):
     from app.services.crypto import encrypt_file_key_for_share
     return encrypt_file_key_for_share(file_key, token, secret)
 
+# Save a new share link record in the database
 def _create_share(username, filename, folder, token, secret, enc_key, expires_at, max_visits):
     from app.models.shares import create_share_link
     return create_share_link(username, filename, folder, token, secret, enc_key, expires_at, max_visits)
 
+# Revoke an active share link
 def _revoke_share(token, username):
     from app.models.shares import revoke_share_link
     return revoke_share_link(token, username)
 
+# Increment usage counters for a share link
 def _increment_counter(token, counter):
     from app.models.shares import increment_share_counter
     return increment_share_counter(token, counter)
 
-def _get_enc_bytes(file_row):
-    from app.services.storage import get_encrypted_file_bytes
-    return get_encrypted_file_bytes(file_row)
-
-def _decrypt(enc_bytes, key):
-    from app.services.crypto import decrypt_bytes
-    return decrypt_bytes(enc_bytes, key)
-
+# Get the MIME type for a file
 def _get_mime(name):
     from app.services.file_ops import get_mime_type
     return get_mime_type(name)
 
+# Parse a human-readable expiry string into a timestamp
 def _parse_expiry(value, tz_offset):
     from app.services.file_ops import parse_share_expiry
     return parse_share_expiry(value, tz_offset)
 
+# Check if a share link has expired
 def _share_expired(expires_at):
     from app.services.file_ops import share_is_expired
     return share_is_expired(expires_at)
 
+# Parse an optional string as a positive integer
 def _parse_int(value):
     from app.services.file_ops import parse_optional_positive_int
     return parse_optional_positive_int(value)
 
+# List all share links created by a user
 def _list_shares(username):
     from app.models.shares import list_share_links
     return list_share_links(username)
 
-def _gen_presigned(b2_key):
-    import config as _cfg
-    if not _cfg.s3_client:
-        return None
-    try:
-        return _cfg.s3_client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": _cfg.B2_BUCKET_NAME, "Key": b2_key},
-            ExpiresIn=3600,
-        )
-    except Exception:
-        return None
-
+# Internal helper to validate a share token and secret
 async def _validate_share(token: str, secret: str, counter: str):
     share = await run_sync(_get_share, token)
     if not share or share.get("revoked"):
@@ -100,7 +93,7 @@ async def _validate_share(token: str, secret: str, counter: str):
     if expired:
         return None, None, "Share link expired", 410
 
-    if counter == "view_count":
+    if counter in ("view_count", "stream"):
         max_v = share.get("max_views")
         vc = share.get("view_count", 0) or 0
         if max_v is not None and vc >= max_v:
@@ -122,6 +115,7 @@ async def _validate_share(token: str, secret: str, counter: str):
 
     return share, (file_row, file_key), None, None
 
+# Create a public share link for a file
 @router.post("/share/create/{filename}")
 async def create_file_share(
     request: Request,
@@ -172,6 +166,7 @@ async def create_file_share(
 
     return RedirectResponse(url=f"/dashboard?folder={folder}", status_code=302)
 
+# Deactivate an existing share link
 @router.post("/share/revoke/{token}")
 async def revoke_file_share(request: Request, token: str):
     redir = require_login(request)
@@ -184,6 +179,64 @@ async def revoke_file_share(request: Request, token: str):
     flash(request, "Share link revoked.")
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Load and decrypt the manifest for a chunked file share
+def _sync_chunked_manifest(owner_username: str, folder: str, stored_name: str, manifest_key: str, file_key: bytes):
+    from app.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
+    enc_m = fetch_encrypted_manifest(owner_username, folder, stored_name, manifest_key)
+    return decrypt_manifest(enc_m, file_key)
+
+# Stream a shared file for public playback or viewing
+@router.get("/share/{token}/stream", name="share_stream_media")
+async def shared_media_stream(request: Request, token: str, key: str = ""):
+    share, payload, error, status = await _validate_share(token, key, "stream")
+    if error:
+        return Response(error, status_code=status)
+
+    file_row, file_key = payload
+    file_row = dict(file_row)
+
+    from app.services.chunked_storage import prepare_chunked_byte_stream
+
+    mime = await run_sync(_get_mime, file_row["original_name"])
+    range_header = request.headers.get("Range")
+
+    if not file_row.get("manifest_key"):
+        return Response("File not found or missing metadata", status_code=404)
+    try:
+        manifest = await run_sync(
+            _sync_chunked_manifest,
+            file_row["owner_username"],
+            file_row.get("folder") or "",
+            file_row["stored_name"],
+            file_row["manifest_key"],
+            file_key,
+        )
+    except Exception:
+        return Response("Error loading encrypted manifest", status_code=500)
+
+    try:
+        status_code, hdrs, body_it = prepare_chunked_byte_stream(
+            username=file_row["owner_username"],
+            folder=file_row.get("folder") or "",
+            stored_name=file_row["stored_name"],
+            manifest=manifest,
+            file_key=file_key,
+            range_header=range_header,
+            media_type=mime,
+            attachment_filename=None,
+        )
+    except ValueError as ve:
+        if ve.args and ve.args[0] == "range_not_satisfiable":
+            return Response(
+                "Requested Range Not Satisfiable",
+                status_code=416,
+                headers={"Content-Range": f"bytes */{int(manifest['plaintext_size'])}"},
+            )
+        return Response("Bad range", status_code=400)
+
+    return StreamingResponse(body_it, status_code=status_code, headers=hdrs)
+
+# Display the public landing page for a shared file
 @router.get("/share/{token}", name="shared_file", response_class=HTMLResponse)
 async def shared_file(request: Request, token: str, key: str = ""):
     share, payload, error, status = await _validate_share(token, key, "view_count")
@@ -203,10 +256,10 @@ async def shared_file(request: Request, token: str, key: str = ""):
         },
     )
 
+# Provide authentication and metadata for a shared link's client-side viewer
 @router.get("/api/share_auth/{token}")
 async def api_share_auth(request: Request, token: str, key: str = ""):
     import json
-
     share, payload, error, status = await _validate_share(token, key, "view_count")
     if error:
         return Response(
@@ -219,27 +272,22 @@ async def api_share_auth(request: Request, token: str, key: str = ""):
     file_row, file_key = payload
     file_row = dict(file_row)
 
-    if not file_row.get("b2_key") or not config.B2_KEY_ID:
+    if not file_row.get("manifest_key") or not config.B2_KEY_ID:
         return Response(
             json.dumps({"error": "File not in cloud storage"}),
             status_code=404,
             media_type="application/json",
         )
 
-    presigned = await run_sync(_gen_presigned, file_row["b2_key"])
-    if not presigned:
-        return Response(
-            json.dumps({"error": "B2 presigned URL failed"}),
-            status_code=500,
-            media_type="application/json",
-        )
-
     await run_sync(_increment_counter, token, "view_count")
     mime = await run_sync(_get_mime, file_row["original_name"])
 
+    stream_url = str(request.url_for("share_stream_media", token=token))
+    stream_url = f"{stream_url}?key={quote(key)}"
     return Response(
         json.dumps({
-            "url": presigned,
+            "chunked": True,
+            "stream_url": stream_url,
             "key": file_key.hex(),
             "mime": mime,
             "original_name": file_row["original_name"],
@@ -248,6 +296,7 @@ async def api_share_auth(request: Request, token: str, key: str = ""):
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
+# Handle direct file download from a public share link
 @router.get("/share/{token}/download")
 async def shared_file_download(request: Request, token: str, key: str = ""):
     share, payload, error, status = await _validate_share(token, key, "download_count")
@@ -257,17 +306,33 @@ async def shared_file_download(request: Request, token: str, key: str = ""):
     file_row, file_key = payload
     await run_sync(_increment_counter, token, "download_count")
 
-    enc_bytes, source = await run_sync(_get_enc_bytes, file_row)
-    if enc_bytes is None:
-        return Response("File not found", status_code=404)
-
-    decrypted = await run_sync(_decrypt, enc_bytes, file_key)
+    file_row = dict(file_row)
     original_name = file_row["original_name"]
-    return Response(
-        decrypted,
-        headers={
-            "Content-Type": "application/octet-stream",
-            "Content-Disposition": f'attachment; filename="{original_name}"',
-            "Content-Length": str(len(decrypted)),
-        },
-    )
+
+    from app.services.chunked_storage import prepare_chunked_byte_stream
+
+    if not file_row.get("manifest_key"):
+        return Response("File not found or missing metadata", status_code=404)
+    try:
+        manifest = await run_sync(
+            _sync_chunked_manifest,
+            file_row["owner_username"],
+            file_row.get("folder") or "",
+            file_row["stored_name"],
+            file_row["manifest_key"],
+            file_key,
+        )
+        status_code, hdrs, body_it = prepare_chunked_byte_stream(
+            username=file_row["owner_username"],
+            folder=file_row.get("folder") or "",
+            stored_name=file_row["stored_name"],
+            manifest=manifest,
+            file_key=file_key,
+            range_header=None,
+            media_type="application/octet-stream",
+            attachment_filename=original_name,
+        )
+    except Exception:
+        return Response("Error preparing download", status_code=500)
+
+    return StreamingResponse(body_it, status_code=status_code, headers=hdrs)

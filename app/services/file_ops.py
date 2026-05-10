@@ -1,3 +1,6 @@
+"""
+File operation utilities for hashing, sorting, formatting, and batch management.
+"""
 import os
 import shutil
 import hashlib
@@ -13,27 +16,30 @@ import config
 from config import USERS_DIR as users_dir, CACHE_DIR as cache_dir, B2_BUCKET_NAME, USER_STORAGE_LIMIT_BYTES, TOTAL_STORAGE_LIMIT_BYTES
 from app.models import *
 
+from app.services.chunked_storage import delete_b2_objects_with_prefix
+from app.models.files import get_file
+
+# Generate a unique hash for a file based on username and filename
 def get_file_hash(username, original_filename):
-    """Generate a unique hash for a file based on username and filename"""
     data = f"{username}:{original_filename}".encode()
     return hashlib.sha256(data).hexdigest()[:16]  
 
+# Extract the file extension from a filename
 def get_file_extension(filename):
-    """Extract file extension"""
     if '.' in filename:
         return '.' + filename.rsplit('.', 1)[1]
     return ''
 
+# Convert a size in bytes to a human-readable format
 def format_file_size(size_bytes):
-    """Convert bytes to human readable format"""
     for unit in ['B', 'KB', 'MB', 'GB']:
         if size_bytes < 1024:
             return f"{size_bytes:.1f} {unit}"
         size_bytes /= 1024
     return f"{size_bytes:.1f} TB"
 
+# Sort a list of file info dictionaries based on a criteria
 def sort_files(files_info, sort_by='name'):
-    """Sort files based on criteria"""
     if sort_by == 'name':
         return sorted(files_info, key=lambda x: x['original'].lower())
     elif sort_by == 'date':
@@ -44,12 +50,14 @@ def sort_files(files_info, sort_by='name'):
         return sorted(files_info, key=lambda x: (x['type'], x['original'].lower()))
     return files_info
 
+# Parse an optional string as a positive integer
 def parse_optional_positive_int(value):
     if value is None or str(value).strip() == "":
         return None
     parsed = int(value)
     return parsed if parsed > 0 else None
 
+# Determine the MIME type of a file based on its extension
 def get_mime_type(original_name):
     ext = get_file_extension(original_name).lower()
     mime_types = {
@@ -68,6 +76,7 @@ def get_mime_type(original_name):
     }
     return mime_types.get(ext, 'application/octet-stream')
 
+# Parse a human-readable expiry string into a UTC ISO timestamp
 def parse_share_expiry(value, timezone_offset_minutes=None):
     if not value:
         return None
@@ -77,13 +86,14 @@ def parse_share_expiry(value, timezone_offset_minutes=None):
         expires_at = expires_at.replace(tzinfo=timezone(timedelta(minutes=-offset)))
     return expires_at.astimezone(timezone.utc).isoformat()
 
+# Check if a share link timestamp has passed
 def share_is_expired(expires_at):
     if not expires_at:
         return False
     return datetime.fromisoformat(expires_at) <= datetime.now(timezone.utc)
 
+# Batch delete files from local disk, B2, and the database
 def delete_files_helper(username, files_list, current_folder):
-    """Delete files from local disk, B2, and the database."""
     user_folder = os.path.join(users_dir, username)
     enc_folder = (
         os.path.join(user_folder, "encrypted", current_folder)
@@ -95,20 +105,27 @@ def delete_files_helper(username, files_list, current_folder):
 
     for filename in files_list:
 
-        enc_path = os.path.join(enc_folder, filename + '.e')
-        if os.path.exists(enc_path):
-            os.remove(enc_path)
+        row = get_file(username, filename, current_folder or "")
+        if not row:
+            continue
+
+        chunk_dir = os.path.join(enc_folder, filename)
+
+        if os.path.isdir(chunk_dir):
+            shutil.rmtree(chunk_dir)
             deleted_count += 1
 
         if config.s3_client:
-            b2_key = f"{username}/encrypted/"
-            if current_folder:
-                b2_key += f"{current_folder}/"
-            b2_key += f"{filename}.e"
-            try:
-                config.s3_client.delete_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
-            except Exception as e:
-                print(f"B2 delete failed for {b2_key}: {e}")
+            storage_prefix = row.get("storage_prefix")
+            if storage_prefix:
+                delete_b2_objects_with_prefix(storage_prefix)
+            
+            preview_key = row.get("preview_key")
+            if preview_key:
+                try:
+                    config.s3_client.delete_object(Bucket=B2_BUCKET_NAME, Key=preview_key)
+                except Exception as e:
+                    print(f"B2 delete failed for preview {preview_key}: {e}")
 
         db_delete_file(username, filename, current_folder)
 
@@ -122,28 +139,7 @@ def delete_files_helper(username, files_list, current_folder):
 
     return deleted_count
 
+# Batch move files to a new target folder
 def move_files_helper(username, files_list, current_folder, target_folder):
-    """Helper to move files between folders"""
-    user_folder = os.path.join(users_dir, username)
-
-    source_dec_dir = os.path.join(user_folder, "decrypted", current_folder) if current_folder else os.path.join(user_folder, "decrypted")
-    target_dec_dir = os.path.join(user_folder, "decrypted", target_folder) if target_folder else os.path.join(user_folder, "decrypted")
-    source_enc_dir = os.path.join(user_folder, "encrypted", current_folder) if current_folder else os.path.join(user_folder, "encrypted")
-    target_enc_dir = os.path.join(user_folder, "encrypted", target_folder) if target_folder else os.path.join(user_folder, "encrypted")
-
-    os.makedirs(target_enc_dir, exist_ok=True)
-
     for filename in files_list:
-
-        source_dec = os.path.join(source_dec_dir, filename)
-        target_dec = os.path.join(target_dec_dir, filename)
-        if os.path.exists(source_dec):
-            shutil.move(source_dec, target_dec)
-
-        source_enc = os.path.join(source_enc_dir, filename + '.e')
-        target_enc = os.path.join(target_enc_dir, filename + '.e')
-        if os.path.exists(source_enc):
-            shutil.move(source_enc, target_enc)
-
         db_move_file(username, filename, current_folder, target_folder)
-

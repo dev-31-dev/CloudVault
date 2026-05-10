@@ -153,20 +153,35 @@
                     video.preload = 'metadata';
                     video.muted = true;
                     const url = URL.createObjectURL(file);
+                    
+                    const frames = 9;
+                    let currentFrame = 0;
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    let frameWidth = 320;
+                    let frameHeight = 180;
+
                     video.onloadeddata = () => {
-                        video.currentTime = Math.min(2, video.duration * 0.1);
+                        frameHeight = Math.round(video.videoHeight * (frameWidth / video.videoWidth)) || 180;
+                        canvas.width = frameWidth * frames;
+                        canvas.height = frameHeight;
+                        video.currentTime = 0.001; // ensure seeked event fires
                     };
                     video.onseeked = () => {
-                        const canvas = document.createElement('canvas');
-                        canvas.width = 320;
-                        canvas.height = Math.round(video.videoHeight * (320 / video.videoWidth)) || 180;
-                        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-                        URL.revokeObjectURL(url);
-                        canvas.toBlob(blob => {
-                            if (blob) previews.push({ index, blob, kind: 'video' });
-                            pending--;
-                            trySubmit();
-                        }, 'image/jpeg', 0.75);
+                        ctx.drawImage(video, currentFrame * frameWidth, 0, frameWidth, frameHeight);
+                        currentFrame++;
+                        if (currentFrame < frames) {
+                            let dur = video.duration;
+                            if (!dur || !isFinite(dur) || isNaN(dur)) dur = 10;
+                            video.currentTime = Math.min((dur / frames) * currentFrame, dur - 0.1);
+                        } else {
+                            URL.revokeObjectURL(url);
+                            canvas.toBlob(blob => {
+                                if (blob) previews.push({ index, blob, kind: 'video' });
+                                pending--;
+                                trySubmit();
+                            }, 'image/jpeg', 0.70);
+                        }
                     };
                     video.onerror = () => { pending--; trySubmit(); };
                     video.src = url;
@@ -645,6 +660,28 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
+        }
+
+        /* --- Strip Preview Animation --- */
+        .strip-preview {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover !important;
+            object-position: 0% center;
+            animation: play-strip 3s steps(8) infinite;
+            animation-play-state: paused;
+        }
+        
+        .cloud-tile:hover .strip-preview,
+        .cloud-tile:focus-within .strip-preview,
+        .cloud-tile:active .strip-preview,
+        .cloud-tile:has(.file-select:checked) .strip-preview {
+            animation-play-state: running;
+        }
+        
+        @keyframes play-strip {
+            0% { object-position: 0% center; }
+            100% { object-position: 100% center; }
         }
 
         .tile-status {
@@ -1142,6 +1179,7 @@
                     {% elif kind == 'video' %}
                     <img src="{{ url_for('serve_cached_preview', filename=file.filename) }}{{ ('?ext=' ~ file.preview_ext) if file.preview_ext else '' }}"
                         alt="{{ file.original_name }}"
+                        onload="if(this.naturalWidth/this.naturalHeight > 4) this.classList.add('strip-preview');"
                         onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
                     <span style="display:none;font-size:36px;align-items:center;justify-content:center;">&#127909;</span>
                     <span style="position:absolute;font-size:26px;pointer-events:none;">&#9654;</span>
@@ -1407,6 +1445,22 @@
             <div id="upload-progress-bar"></div>
         </div>
     </div>
+    <script>
+        document.addEventListener("DOMContentLoaded", () => {
+            const checkStrip = (img) => {
+                if (img.naturalWidth / img.naturalHeight > 4) {
+                    img.classList.add('strip-preview');
+                }
+            };
+            document.querySelectorAll('.tile-preview img').forEach(img => {
+                if (img.complete && img.naturalWidth > 0) {
+                    checkStrip(img);
+                } else {
+                    img.addEventListener('load', () => checkStrip(img));
+                }
+            });
+        });
+    </script>
 </body>
 
 </html>

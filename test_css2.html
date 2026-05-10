@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+.cloud-tile {
+    width: 220px;
+    height: 120px;
+    margin: 50px;
+}
+.tile-preview {
+    position: relative;
+    height: 100%;
+    border-radius: 8px;
+    background-color: #d9d9d9;
+    overflow: hidden;
+}
+.tile-preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.strip-preview {
+    object-position: 0% center;
+    animation: play-strip 3s steps(8) infinite;
+    animation-play-state: paused;
+}
+.cloud-tile:hover .strip-preview {
+    animation-play-state: running;
+}
+@keyframes play-strip {
+    0% { object-position: 0% center; }
+    100% { object-position: 100% center; }
+}
+</style>
+</head>
+<body>
+<div class="cloud-tile">
+    <div class="tile-preview">
+        <!-- A placeholder image that is 9 times wider than it is tall -->
+        <img src="https://via.placeholder.com/1980x120/0000FF/808080?text=1+2+3+4+5+6+7+8+9" class="strip-preview">
+    </div>
+</div>
+</body>
+</html>

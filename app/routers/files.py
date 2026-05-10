@@ -1,16 +1,14 @@
 """
-app/routers/files.py
-
-File serving routes: view, download, delete, move, cache previews, viewer page.
-Heavy I/O (decrypt, B2 download) runs in the thread-pool so the event loop
-is never blocked during large file transfers.
+Routes for viewing, downloading, and managing files.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import time
+from urllib.parse import quote
 
 import aiofiles
 from fastapi import APIRouter, Request
@@ -23,77 +21,47 @@ from app.core.templates import templates
 
 router = APIRouter()
 
-_preview_miss_cache: dict[str, float] = {}  # filename -> timestamp of miss
-_PREVIEW_MISS_TTL = 60  # seconds before retrying a missed preview
+# Global cache for missed preview requests to avoid redundant checks
+_preview_miss_cache: dict[str, float] = {}
+_PREVIEW_MISS_TTL = 60
 
+# Retrieve and decrypt a file key with detailed logging
 def _get_file_key_log(username, password, filename, folder, enc_bytes, source, op):
     from app.services.misc import get_file_key_with_decryption_log
     return get_file_key_with_decryption_log(username, password, filename, folder, enc_bytes, source, op)
 
-def _decrypt(enc_bytes, key):
-    from app.services.crypto import decrypt_bytes
-    return decrypt_bytes(enc_bytes, key)
-
-def _b2_download(b2_key):
-    import config as _cfg
-    if not _cfg.s3_client:
-        return None
-    try:
-        resp = _cfg.s3_client.get_object(Bucket=_cfg.B2_BUCKET_NAME, Key=b2_key)
-        return resp["Body"].read()
-    except Exception as exc:
-        print(f"B2 download failed {b2_key}: {exc}")
-        return None
-
+# Download a cached preview file from B2 storage
 def _download_cache_b2(cache_file):
     from app.services.storage import download_cache_from_b2
     return download_cache_from_b2(cache_file)
 
+# Determine the MIME type of a file
 def _get_mime(name):
     from app.services.file_ops import get_mime_type
     return get_mime_type(name)
 
+# Helper to delete multiple files for a user
 def _delete_files(username, filenames, folder):
     from app.services.file_ops import delete_files_helper
     return delete_files_helper(username, filenames, folder)
 
+# Helper to move multiple files for a user
 def _move_files(username, filenames, src, tgt):
     from app.services.file_ops import move_files_helper
     return move_files_helper(username, filenames, src, tgt)
 
+# Delete all file records within a specific folder from the database
 def _delete_folder_db(username, folder_prefix):
     from app.models.files import delete_files_in_folder
     return delete_files_in_folder(username, folder_prefix)
 
-async def _load_enc_bytes(username: str, folder: str, filename: str):
-    """
-    Returns (enc_bytes, source) from local disk first, then B2.
-    All I/O is async-safe (aiofiles for local, executor for B2).
-    """
-    enc_dir = os.path.join(config.USERS_DIR, username, "encrypted")
-    if folder:
-        enc_dir = os.path.join(enc_dir, folder)
-    enc_path = os.path.join(enc_dir, filename + ".e")
+# Fetch and decrypt the manifest for a chunked file
+def _sync_load_chunked_manifest(username: str, folder: str, stored_name: str, manifest_key: str, key: bytes):
+    from app.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
+    enc_m = fetch_encrypted_manifest(username, folder, stored_name, manifest_key)
+    return decrypt_manifest(enc_m, key)
 
-    if os.path.exists(enc_path):
-        async with aiofiles.open(enc_path, "rb") as fh:
-            return await fh.read(), "local"
-
-    if config.B2_KEY_ID:
-        b2_key = f"{username}/encrypted/"
-        if folder:
-            b2_key += f"{folder}/"
-        b2_key += f"{filename}.e"
-        enc_bytes = await run_sync(_b2_download, b2_key)
-        if enc_bytes:
-
-            os.makedirs(enc_dir, exist_ok=True)
-            async with aiofiles.open(enc_path, "wb") as fh:
-                await fh.write(enc_bytes)
-            return enc_bytes, "bucket"
-
-    return None, None
-
+# Stream a file for inline viewing
 @router.get("/view/{filetype}/{filename}")
 async def view_file(request: Request, filetype: str, filename: str, folder: str = ""):
     redir = require_login(request)
@@ -103,52 +71,59 @@ async def view_file(request: Request, filetype: str, filename: str, folder: str 
     username = request.session["username"]
     password = request.session.get("password", "")
 
-    enc_bytes, source = await _load_enc_bytes(username, folder, filename)
-    if enc_bytes is None:
+    from app.models.files import get_file
+    from app.services.chunked_storage import prepare_chunked_byte_stream
+
+    file_row_meta = await run_sync(get_file, username, filename, folder)
+    if file_row_meta is None:
         return Response("File not found", status_code=404)
 
+    if not file_row_meta.get("manifest_key"):
+        return Response("File missing storage metadata", status_code=404)
+
     key, file_row, key_error = await run_sync(
-        _get_file_key_log, username, password, filename, folder, enc_bytes, source, "view"
+        _get_file_key_log, username, password, filename, folder, None, "bucket", "view"
     )
     if key_error:
         return Response("Error decrypting file", status_code=500)
 
-    decrypted = await run_sync(_decrypt, enc_bytes, key)
     original_name = file_row["original_name"] if file_row else filename
     mime = await run_sync(_get_mime, original_name)
+    try:
+        manifest = await run_sync(
+            _sync_load_chunked_manifest,
+            username,
+            folder,
+            filename,
+            file_row_meta["manifest_key"],
+            key,
+        )
+    except Exception:
+        return Response("Error loading encrypted manifest", status_code=500)
 
-    file_size = len(decrypted)
-    range_header = request.headers.get("Range")
-
-    if range_header:
-        m = re.match(r"bytes=(\d*)-(\d*)", range_header)
-        if m:
-            start = int(m.group(1)) if m.group(1) else 0
-            end = int(m.group(2)) if m.group(2) else file_size - 1
-            if start >= file_size:
-                return Response("Requested Range Not Satisfiable", status_code=416)
-            end = min(end, file_size - 1)
-            chunk = decrypted[start:end + 1]
+    try:
+        status, hdrs, body_it = prepare_chunked_byte_stream(
+            username=username,
+            folder=folder or "",
+            stored_name=filename,
+            manifest=manifest,
+            file_key=key,
+            range_header=request.headers.get("Range"),
+            media_type=mime,
+            attachment_filename=None,
+        )
+    except ValueError as ve:
+        if ve.args and ve.args[0] == "range_not_satisfiable":
             return Response(
-                chunk,
-                status_code=206,
-                headers={
-                    "Content-Type": mime,
-                    "Content-Range": f"bytes {start}-{end}/{file_size}",
-                    "Accept-Ranges": "bytes",
-                    "Content-Length": str(len(chunk)),
-                },
+                "Requested Range Not Satisfiable",
+                status_code=416,
+                headers={"Content-Range": f"bytes */{int(manifest['plaintext_size'])}"},
             )
+        return Response("Bad range", status_code=400)
 
-    return Response(
-        decrypted,
-        headers={
-            "Content-Type": mime,
-            "Content-Length": str(file_size),
-            "Accept-Ranges": "bytes",
-        },
-    )
+    return StreamingResponse(body_it, status_code=status, headers=hdrs)
 
+# Download a file directly
 @router.get("/download/{filetype}/{filename}")
 async def download_file(request: Request, filetype: str, filename: str, folder: str = ""):
     redir = require_login(request)
@@ -158,28 +133,58 @@ async def download_file(request: Request, filetype: str, filename: str, folder: 
     username = request.session["username"]
     password = request.session.get("password", "")
 
-    enc_bytes, source = await _load_enc_bytes(username, folder, filename)
-    if enc_bytes is None:
+    from app.models.files import get_file
+    from app.services.chunked_storage import prepare_chunked_byte_stream
+
+    file_row_meta = await run_sync(get_file, username, filename, folder)
+    if file_row_meta is None:
         return Response("File not found", status_code=404)
 
+    if not file_row_meta.get("manifest_key"):
+        return Response("File missing storage metadata", status_code=404)
+
     key, file_row, key_error = await run_sync(
-        _get_file_key_log, username, password, filename, folder, enc_bytes, source, "download"
+        _get_file_key_log, username, password, filename, folder, None, "bucket", "download"
     )
     if key_error:
         return Response("Error decrypting file", status_code=500)
 
-    decrypted = await run_sync(_decrypt, enc_bytes, key)
     original_name = file_row["original_name"] if file_row else filename
+    try:
+        manifest = await run_sync(
+            _sync_load_chunked_manifest,
+            username,
+            folder,
+            filename,
+            file_row_meta["manifest_key"],
+            key,
+        )
+    except Exception:
+        return Response("Error loading encrypted manifest", status_code=500)
 
-    return Response(
-        decrypted,
-        headers={
-            "Content-Type": "application/octet-stream",
-            "Content-Disposition": f'attachment; filename="{original_name}"',
-            "Content-Length": str(len(decrypted)),
-        },
-    )
+    try:
+        status, hdrs, body_it = prepare_chunked_byte_stream(
+            username=username,
+            folder=folder or "",
+            stored_name=filename,
+            manifest=manifest,
+            file_key=key,
+            range_header=request.headers.get("Range"),
+            media_type="application/octet-stream",
+            attachment_filename=original_name,
+        )
+    except ValueError as ve:
+        if ve.args and ve.args[0] == "range_not_satisfiable":
+            return Response(
+                "Requested Range Not Satisfiable",
+                status_code=416,
+                headers={"Content-Range": f"bytes */{int(manifest['plaintext_size'])}"},
+            )
+        return Response("Bad range", status_code=400)
 
+    return StreamingResponse(body_it, status_code=status, headers=hdrs)
+
+# Delete a single file
 @router.post("/delete/{filetype}/{filename}")
 async def delete_file(request: Request, filetype: str, filename: str):
     redir = require_login(request)
@@ -191,6 +196,7 @@ async def delete_file(request: Request, filetype: str, filename: str):
     await run_sync(_delete_files, request.session["username"], [filename], current_folder)
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Delete multiple selected files
 @router.post("/delete_multiple")
 async def delete_multiple(request: Request):
     redir = require_login(request)
@@ -205,6 +211,7 @@ async def delete_multiple(request: Request):
         print(f"Deleted {count} files")
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Move a single file to a target folder
 @router.post("/move_file/{filename}")
 async def move_file(request: Request, filename: str):
     redir = require_login(request)
@@ -217,6 +224,7 @@ async def move_file(request: Request, filename: str):
     await run_sync(_move_files, request.session["username"], [filename], current_folder, target_folder)
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Move multiple files to a target folder in one request
 @router.post("/move_files_batch")
 async def move_files_batch(request: Request):
     redir = require_login(request)
@@ -231,6 +239,7 @@ async def move_files_batch(request: Request):
         await run_sync(_move_files, request.session["username"], files, current_folder, target_folder)
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Delete an entire folder and its contents
 @router.post("/delete_folder/{foldername}")
 async def delete_folder(request: Request, foldername: str):
     redir = require_login(request)
@@ -238,8 +247,6 @@ async def delete_folder(request: Request, foldername: str):
         return redir
 
     import shutil
-    from app.services.file_ops import get_user_path  
-
     username = request.session["username"]
     form = await request.form()
     current_folder = form.get("current_folder", "")
@@ -256,13 +263,13 @@ async def delete_folder(request: Request, foldername: str):
     await run_sync(_delete_folder_db, username, folder_prefix)
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Serve a cached and decrypted preview image or video strip
 @router.get("/cache/{filename}")
 async def serve_cached_preview(request: Request, filename: str, ext: str = ""):
     redir = require_login(request)
     if redir:
         return redir
 
-    # Skip known misses that are still within the TTL window
     miss_ts = _preview_miss_cache.get(filename)
     if miss_ts and not ext and (time.time() - miss_ts < _PREVIEW_MISS_TTL):
         return Response("Cache not found", status_code=404)
@@ -336,6 +343,7 @@ async def serve_cached_preview(request: Request, filename: str, ext: str = ""):
 
     return Response(decrypted, headers={**cache_headers, "Content-Length": str(file_size)})
 
+# Provide authentication and metadata for client-side file viewing
 @router.get("/api/file_auth/{filename}")
 async def api_file_auth(request: Request, filename: str, folder: str = ""):
     if "username" not in request.session:
@@ -351,31 +359,25 @@ async def api_file_auth(request: Request, filename: str, folder: str = ""):
         return Response('{"error":"Error getting file key"}', status_code=500, media_type="application/json")
 
     file_row = dict(file_row)
-    if not file_row.get("b2_key") or not config.B2_KEY_ID:
+    if not file_row.get("manifest_key") or not config.B2_KEY_ID:
         return Response('{"error":"File not in cloud storage"}', status_code=404, media_type="application/json")
 
-    import json
-    presigned_url = await run_sync(_gen_presigned, file_row["b2_key"])
-    if not presigned_url:
-        return Response('{"error":"B2 presigned URL failed"}', status_code=500, media_type="application/json")
-
     mime = await run_sync(_get_mime, file_row["original_name"])
-    payload = json.dumps({"url": presigned_url, "key": key.hex(), "mime": mime, "original_name": file_row["original_name"]})
+
+    stream_url = str(request.url_for("view_file", filetype="file", filename=filename))
+    stream_url += f"?folder={quote(folder or '')}"
+    payload = json.dumps(
+        {
+            "chunked": True,
+            "stream_url": stream_url,
+            "key": key.hex(),
+            "mime": mime,
+            "original_name": file_row["original_name"],
+        }
+    )
     return Response(payload, media_type="application/json", headers={"Access-Control-Allow-Origin": "*"})
 
-def _gen_presigned(b2_key: str):
-    import config as _cfg
-    if not _cfg.s3_client:
-        return None
-    try:
-        return _cfg.s3_client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": _cfg.B2_BUCKET_NAME, "Key": b2_key},
-            ExpiresIn=3600,
-        )
-    except Exception:
-        return None
-
+# Display the specialized client-side file viewer page
 @router.get("/client_viewer/{filename}", response_class=HTMLResponse)
 async def client_viewer(request: Request, filename: str, folder: str = ""):
     redir = require_login(request)

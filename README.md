@@ -14,7 +14,28 @@ A high-performance, async-first cloud file vault with End-to-End Encryption (E2E
 - **Non-blocking I/O**: Local disk reads use `aiofiles`, while slow Backblaze B2 uploads use FastAPI `BackgroundTasks`.
 - **Cloud-Native**: Fully integrated with Supabase (Database) and Backblaze B2 (Storage) using `aioboto3`.
 
-## Tech Stack
+## 📖 Project Documentation
+
+For a deeper dive into how CloudVault works, please refer to the following documents:
+
+*   [**ARCHITECTURE.md**](./ARCHITECTURE.md): High-level system design, encryption lifecycle, and storage strategy.
+*   [**DEVELOPER_WALKTHROUGH.md**](./DEVELOPER_WALKTHROUGH.md): A narrative guide for developers on logic flows (Auth, Uploads, Sharing).
+
+## 📁 Project Structure
+
+```text
+app/
+├── core/           # Shared utilities (Async executors, security guards, templates)
+├── models/         # Database wrappers for Supabase (Files, Shares, Users)
+├── routers/        # FastAPI endpoint controllers (Auth, Dashboard, Files, Shares)
+├── services/       # Core business logic (Crypto, Chunked Storage, Previews)
+├── static/         # Frontend assets (CSS, JS)
+└── templates/      # Jinja2 HTML templates
+config.py           # Application configuration and environment loading
+run.py              # Entry point for the ASGI server
+```
+
+## 🛠️ Tech Stack
 
 - **Backend**: Python 3.11, FastAPI, Uvicorn (ASGI)
 - **Database**: Supabase (PostgreSQL)

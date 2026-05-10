@@ -1,9 +1,5 @@
 """
-app/routers/dashboard.py
-
-Dashboard and cloud-file management routes.
-Every Supabase / B2 / disk call is offloaded to the thread-pool executor
-via run_sync() so the event loop stays non-blocking.
+Routes for the user dashboard and cloud file management.
 """
 from __future__ import annotations
 
@@ -13,8 +9,12 @@ import secrets
 import time
 from datetime import datetime, timezone
 
+import logging
+import traceback
+
+import aiofiles
 from fastapi import APIRouter, Form, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from Crypto.Random import get_random_bytes
 
 import config
@@ -23,14 +23,9 @@ from app.core.security import flash, get_flashed_messages, require_login
 from app.core.templates import templates
 from app.services.previews import save_preview_bytes
 
-import glob
-import json
-import threading
-
 router = APIRouter()
 
-
-
+# Convert a Supabase timestamp string to a Unix timestamp
 def _parse_supabase_ts(ts: str | None) -> float:
     if not ts:
         return time.time()
@@ -46,76 +41,76 @@ def _parse_supabase_ts(ts: str | None) -> float:
     except Exception:
         return time.time()
 
+# List files for a specific user and folder
 def _list_files(username, folder):
     from app.models.files import list_files
     return list_files(username, folder)
 
+# List all share links for a user
 def _list_share_links(username):
     from app.models.shares import list_share_links
     return list_share_links(username)
 
+# Get storage usage information for a user
 def _get_storage_usage(username):
     from app.services.storage import get_user_storage_usage
     return get_user_storage_usage(username)
 
+# Get egress bandwidth usage for a user
 def _get_egress(username):
     from app.services.storage import get_egress_usage
     return get_egress_usage(username)
 
-def _get_sync_status(username):
-    from app.services.storage import get_user_sync_status
-    return get_user_sync_status(username)
-
+# Sort a list of file information
 def _sort_files(files_info, sort_by):
     from app.services.file_ops import sort_files
     return sort_files(files_info, sort_by)
 
+# Format a file size in bytes into a human-readable string
 def _format_size(size):
     from app.services.file_ops import format_file_size
     return format_file_size(size)
 
+# Calculate the storage delta for a list of files being uploaded
 def _get_upload_delta(username, files, folder):
     from app.services.storage import get_upload_storage_delta
     return get_upload_storage_delta(username, files, folder)
 
-def _encrypt_file(dec_path, file_key, enc_path):
-    from app.services.crypto import encrypt_file
-    encrypt_file(dec_path, file_key, enc_path)
-
+# Get the MIME type for a file based on its name
 def _get_mime(name):
     from app.services.file_ops import get_mime_type
     return get_mime_type(name)
 
-def _save_e2ee_record(username, stored_name, original_name, folder,
-                      enc_path, b2_key, file_key, preview_ext=None):
+# Save an end-to-end encrypted file record to the database
+def _save_e2ee_record(
+    username,
+    stored_name,
+    original_name,
+    folder,
+    storage_prefix,
+    manifest_key,
+    preview_key,
+    chunk_count,
+    file_key,
+    preview_ext=None,
+    size_bytes_override=None,
+):
     from app.services.misc import save_e2ee_file_record
     return save_e2ee_file_record(
-        username, stored_name, original_name, folder,
-        enc_path, b2_key, file_key, preview_ext=preview_ext,
+        username,
+        stored_name,
+        original_name,
+        folder,
+        storage_prefix,
+        manifest_key,
+        preview_key,
+        chunk_count,
+        file_key,
+        preview_ext=preview_ext,
+        size_bytes_override=size_bytes_override,
     )
 
-def _upload_to_b2(local_path, b2_key):
-    """Blocking B2 upload via legacy sync boto3 client with retries."""
-    import config as _cfg
-    import time
-    
-    max_retries = 3
-    retry_delay = 2
-    last_exc = None
-    
-    for attempt in range(1, max_retries + 1):
-        try:
-            _cfg.s3_client.upload_file(local_path, _cfg.B2_BUCKET_NAME, b2_key)
-            return
-        except Exception as exc:
-            last_exc = exc
-            print(f"B2 upload attempt {attempt}/{max_retries} failed for {b2_key}: {exc}")
-            if attempt < max_retries:
-                time.sleep(retry_delay)
-                retry_delay *= 2
-                
-    raise RuntimeError(f"B2 upload failed after {max_retries} attempts: {last_exc}")
-
+# Update a file name in Supabase
 def _delete_from_supabase(username, filename, folder, new_name):
     import config as _cfg
     if _cfg.supabase is not None:
@@ -125,47 +120,42 @@ def _delete_from_supabase(username, filename, folder, new_name):
             "stored_name": filename,
         }).execute()
 
+# Delete files from cloud storage and the database
 def _delete_files(username, filenames, folder):
     from app.services.file_ops import delete_files_helper
     return delete_files_helper(username, filenames, folder)
 
+# Move files from one folder to another
 def _move_files(username, filenames, src_folder, tgt_folder):
     from app.services.file_ops import move_files_helper
     return move_files_helper(username, filenames, src_folder, tgt_folder)
 
-def _push_single_file(username, rel_key):
-    from app.services.sync import push_single_file_to_b2
-    return push_single_file_to_b2(username, rel_key)
-
-def _update_b2_key(username, filename, folder, b2_key):
-    import config as _cfg
-    if _cfg.supabase is not None:
-        _cfg.supabase.table("files").update({"b2_key": b2_key}).match({
-            "owner_username": username,
-            "folder": folder or "",
-            "stored_name": filename,
-        }).execute()
-
+# Retrieve the encryption key for a file for a specific user
 def _get_file_key_for_user(username, password, filename, folder):
     from app.services.misc import get_file_key_for_current_user
     return get_file_key_for_current_user(username, password, filename, folder)
 
+# Encrypt a file key for a new share link
 def _encrypt_key_for_share(file_key, token, secret):
     from app.services.crypto import encrypt_file_key_for_share
     return encrypt_file_key_for_share(file_key, token, secret)
 
+# Create a new share record in the database
 def _create_share(username, filename, folder, token, secret, enc_key):
     from app.models.shares import create_share_link
     return create_share_link(username, filename, folder, token, secret, enc_key)
 
+# Get metadata for a specific file
 def _get_file(username, filename, folder):
     from app.models.files import get_file
     return get_file(username, filename, folder)
 
+# List all share links for a user
 def _get_share_links_for_file(username):
     from app.models.shares import list_share_links
     return list_share_links(username)
 
+# Query folders associated with a user in Supabase
 def _supabase_query_folders(username):
     import config as _cfg
     if _cfg.supabase is None:
@@ -173,10 +163,7 @@ def _supabase_query_folders(username):
     res = _cfg.supabase.table("files").select("folder").eq("owner_username", username).execute()
     return res.data
 
-# Detached daemon upload logic was removed because it is fundamentally unsafe
-# in FastAPI/Uvicorn environments where the worker lifecycle isn't bound to background threads.
-# Uploads must remain request-bound to ensure they are tracked and completed safely.
-
+# Display the main dashboard page
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard(request: Request, folder: str = "", sort: str = "name"):
     redir = require_login(request)
@@ -209,15 +196,19 @@ async def dashboard(request: Request, folder: str = "", sort: str = "name"):
             "size": f["size_bytes"],
             "modified": _parse_supabase_ts(f.get("updated_at")),
             "type": os.path.splitext(f["original_name"])[1].lower(),
-            "source": "cloud" if f.get("b2_key") else "local",
+            "source": "cloud" if f.get("manifest_key") else "local",
             "preview_ext": f.get("preview_ext"),
         })
 
+    file_stored_names = {f["stored_name"] for f in db_files}
     folders: set[str] = set()
     base_enc = os.path.join(config.USERS_DIR, username, "encrypted")
     if os.path.exists(enc_dir):
         for item in os.listdir(enc_dir):
-            if os.path.isdir(os.path.join(enc_dir, item)):
+            item_path = os.path.join(enc_dir, item)
+            if os.path.isdir(item_path):
+                if item in file_stored_names or os.path.exists(os.path.join(item_path, "manifest.e")):
+                    continue
                 folders.add(item)
 
     current_prefix = (current_folder.strip("/") + "/") if current_folder else ""
@@ -263,11 +254,8 @@ async def dashboard(request: Request, folder: str = "", sort: str = "name"):
     cc_clean = (current_folder or "").strip("/")
     cp2 = f"{cc_clean}/" if cc_clean else ""
 
-    # Build cloud_library from Supabase files_info (available immediately
-    # after upload) instead of B2 sync status (only available after the
-    # background upload thread finishes).
     for f in files_info:
-        ext = f["type"]  # already lowercased with leading dot
+        ext = f["type"]
         entry = {
             "filename": f["filename"],
             "original_name": f["original"],
@@ -319,6 +307,7 @@ async def dashboard(request: Request, folder: str = "", sort: str = "name"):
         },
     )
 
+# Handle file uploads and folder creation from the dashboard
 @router.post("/dashboard")
 async def dashboard_upload(
     request: Request,
@@ -360,91 +349,90 @@ async def dashboard_upload(
     if upload_id:
         upload_id = re.sub(r"[^a-zA-Z0-9._-]", "", upload_id)[:80] or None
 
-    file_parts: list[tuple[UploadFile, bytes]] = []
-    for u in real_files:
-        file_parts.append((u, await u.read()))
-
     storage_usage = await run_sync(_get_storage_usage, username)
+    running_used = storage_usage["used_bytes"]
+    limit_b = storage_usage["limit_bytes"]
 
-    upload_delta = sum(len(b) for _, b in file_parts)
-    if storage_usage["used_bytes"] + upload_delta > storage_usage["limit_bytes"]:
-        flash(
-            request,
-            f"Upload blocked: this would exceed your {storage_usage['limit']} storage limit. "
-            f"You have {storage_usage['remaining']} remaining.",
-        )
+    from app.services.chunked_storage import (
+        PLAIN_CHUNK_SIZE_DEFAULT,
+        chunked_upload_session_abort,
+        chunked_upload_session_add_plain_chunk,
+        chunked_upload_session_create,
+        chunked_upload_session_finalize,
+    )
+    from app.services.file_ops import get_file_extension, get_file_hash
+
+    upload_log = logging.getLogger("upload.dashboard")
+
+    def _quota_redirect(msg: str):
+        flash(request, msg)
         return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
-    from app.services.file_ops import get_file_hash, get_file_extension
-
-    pending_b2: list[tuple[str, str, int]] = []
-    total_b2_bytes = 0
-
-    for index, (upload, raw) in enumerate(file_parts):
+    for index, upload in enumerate(real_files):
+        await upload.seek(0)
         file_hash = get_file_hash(username, upload.filename)
         file_ext = get_file_extension(upload.filename)
         hashed_name = file_hash + file_ext
-
-        dec_path = os.path.join(dec_dir, hashed_name)
-        enc_path = os.path.join(enc_dir, hashed_name + ".e")
-        enc_tmp = enc_path + ".uploading"
-
-        import aiofiles
-        async with aiofiles.open(dec_path, "wb") as fh:
-            await fh.write(raw)
+        ext_lower = file_ext.lower()
 
         file_key = get_random_bytes(32)
-        await run_sync(_encrypt_file, dec_path, file_key, enc_tmp)
-        os.remove(dec_path)
-
-        b2_key = None
         upload_success = False
 
-        if config.s3_client and config.B2_BUCKET_NAME:
-            b2_key = f"{username}/encrypted"
-            if current_folder:
-                b2_key += f"/{current_folder}"
-            b2_key += f"/{hashed_name}.e"
+        if not (config.s3_client and config.B2_BUCKET_NAME):
+            return JSONResponse(
+                {"status": "error", "message": "Cloud storage not configured. V3 chunked upload requires B2."},
+                status_code=500,
+            )
 
-            import time
-            import threading
-            import traceback
+        state = chunked_upload_session_create(
+            username,
+            current_folder or "",
+            hashed_name,
+            file_key,
+            username,
+            hashed_name,
+            PLAIN_CHUNK_SIZE_DEFAULT,
+        )
+        try:
+            while True:
+                plain = await upload.read(PLAIN_CHUNK_SIZE_DEFAULT)
+                if not plain:
+                    break
+                approx = len(plain) + 32
+                if running_used + approx > limit_b:
+                    chunked_upload_session_abort(state)
+                    return _quota_redirect(
+                        f"Upload blocked: would exceed your {storage_usage['limit']} storage limit."
+                    )
+                added = await run_sync(chunked_upload_session_add_plain_chunk, state, plain)
+                running_used += added
 
-            start_time = time.time()
-            pid = os.getpid()
-            thread_name = threading.current_thread().name
-            print(f"[UPLOAD START] PID={pid}, Thread={thread_name}, file={enc_tmp}, b2_key={b2_key}")
-
-            try:
-                # Synchronous request-bound upload in the FastAPI threadpool.
-                # This guarantees that Uvicorn won't recycle the worker while uploading.
-                await run_sync(_upload_to_b2, enc_tmp, b2_key)
-                duration = time.time() - start_time
-                print(f"[UPLOAD SUCCESS] PID={pid}, Thread={thread_name}, file={enc_tmp}, duration={duration:.2f}s")
-                upload_success = True
-                
-                # Cleanup local encrypted file immediately after successful upload
-                if os.path.exists(enc_tmp):
-                    os.remove(enc_tmp)
-            except Exception as exc:
-                duration = time.time() - start_time
-                print(f"[UPLOAD FAILED] PID={pid}, Thread={thread_name}, file={enc_tmp}, duration={duration:.2f}s")
-                traceback.print_exc()
-                
-                # Cleanup local encrypted file to avoid orphans
-                if os.path.exists(enc_tmp):
-                    os.remove(enc_tmp)
-                
-                # Fast fail the entire request if any file upload fails
-                from fastapi.responses import JSONResponse
-                return JSONResponse(
-                    {"status": "error", "message": f"Cloud upload failed: {str(exc)}"}, 
-                    status_code=500
-                )
-        else:
-            # Local-only fallback
-            os.replace(enc_tmp, enc_path)
+            pt_total, man_key, man_sz = await run_sync(chunked_upload_session_finalize, state)
+            running_used += man_sz
             upload_success = True
+
+            upload_log.info(
+                "upload_success event=chunked_complete username=%s file_id=%s "
+                "plaintext_bytes=%s pid=%s",
+                username,
+                hashed_name,
+                pt_total,
+                os.getpid(),
+            )
+        except Exception as exc:
+            chunked_upload_session_abort(state)
+            upload_log.exception(
+                "upload_failure event=chunked_upload username=%s file_id=%s pid=%s err=%s",
+                username,
+                hashed_name,
+                os.getpid(),
+                exc,
+            )
+            traceback.print_exc()
+            return JSONResponse(
+                {"status": "error", "message": f"Cloud upload failed: {exc}"},
+                status_code=500,
+            )
 
         prev_ext = None
         preview_part = form.get(f"preview_{index}")
@@ -461,24 +449,37 @@ async def dashboard_upload(
                     save_preview_bytes, hashed_name, pbytes, preview_kind
                 )
 
-        # 4. Save DB metadata ONLY after successful upload.
-        # This prevents orphaned DB rows that point to non-existent B2 files.
         if upload_success:
             await run_sync(
                 _save_e2ee_record,
-                username, hashed_name, upload.filename, current_folder,
-                enc_path if not b2_key else None,  # DB doesn't need local path if B2 is used
-                b2_key, file_key, prev_ext,
+                username=username,
+                stored_name=hashed_name,
+                original_name=upload.filename,
+                folder=current_folder,
+                storage_prefix=state["prefix"],
+                manifest_key=man_key,
+                preview_key=None,
+                chunk_count=state["chunk_idx"],
+                file_key=file_key,
+                preview_ext=prev_ext,
+                size_bytes_override=pt_total,
+            )
+
+            upload_log.info(
+                "upload_complete event=db_saved username=%s file_id=%s pid=%s",
+                username,
+                hashed_name,
+                os.getpid(),
             )
 
     accept = request.headers.get("accept", "")
     x_req = request.headers.get("x-requested-with", "")
     if "application/json" in accept or x_req.lower() == "xmlhttprequest":
-        from fastapi.responses import JSONResponse
         return JSONResponse({"status": "done", "upload_id": upload_id})
 
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Handle file deletion requests
 @router.post("/cloud/file/delete")
 async def cloud_file_delete(
     request: Request,
@@ -501,6 +502,7 @@ async def cloud_file_delete(
 
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Handle file renaming requests
 @router.post("/cloud/file/rename")
 async def cloud_file_rename(
     request: Request,
@@ -519,6 +521,7 @@ async def cloud_file_rename(
 
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Add a file to shared links
 @router.post("/cloud/file/share")
 async def cloud_file_add_to_shared(
     request: Request,
@@ -560,30 +563,7 @@ async def cloud_file_add_to_shared(
     flash(request, "File added to Shared.")
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
-@router.post("/cloud/file/share_with_upload")
-async def cloud_file_share_with_upload(
-    request: Request,
-    current_folder: str = Form(""),
-    filename: str = Form(""),
-):
-    redir = require_login(request)
-    if redir:
-        return redir
-
-    username = request.session["username"]
-    rel_key = f"{current_folder}/{filename}.e" if current_folder else f"{filename}.e"
-    success, msg = await run_sync(_push_single_file, username, rel_key)
-    if not success:
-        flash(request, f"Upload to cloud failed: {msg}")
-        return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
-
-    b2_key = f"{username}/encrypted/{rel_key}"
-    await run_sync(_update_b2_key, username, filename, current_folder, b2_key)
-
-    from starlette.datastructures import FormData
-    request._form = FormData([("current_folder", current_folder), ("filename", filename)])  
-    return await cloud_file_add_to_shared(request, current_folder=current_folder, filename=filename)
-
+# Move multiple files to a new target folder
 @router.post("/cloud/files/bulk_move")
 async def cloud_files_bulk_move(
     request: Request,

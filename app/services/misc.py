@@ -1,3 +1,6 @@
+"""
+Miscellaneous service utilities for file keys, storage records, and usage Payloads.
+"""
 from app.services.crypto import *
 from app.services.storage import *
 from app.models import *
@@ -6,6 +9,7 @@ from config import USERS_DIR as users_dir, CACHE_DIR as cache_dir, B2_BUCKET_NAM
 import os
 from Crypto.Cipher import AES
 
+# Retrieve the decrypted file key for the current user
 def get_file_key_for_current_user(username, password, stored_name, folder=''):
     folder = folder or ""
     file_row = get_file(username, stored_name, folder)
@@ -16,15 +20,12 @@ def get_file_key_for_current_user(username, password, stored_name, folder=''):
         return None
     return decrypt_file_key_for_user(key_row["encrypted_file_key"], username, password)
 
+# Retrieve the file key with detailed logging for debugging decryption issues
 def get_file_key_with_decryption_log(username, password, stored_name, folder, enc_bytes, source, operation):
-    """
-    Load and unwrap the per-file key while logging enough context to distinguish
-    missing key rows, RSA unwrap failures, and AES-GCM failures later.
-    """
     folder = folder or ""
     file_row = get_file(username, stored_name, folder)
     db_size = file_row["size_bytes"] if file_row else None
-    b2_key = file_row["b2_key"] if file_row else None
+    manifest_key = file_row.get("manifest_key") if file_row else None
     b2_object_size = None
     encrypted_size = len(enc_bytes) if enc_bytes is not None else None
     key_row_found = False
@@ -41,16 +42,16 @@ def get_file_key_with_decryption_log(username, password, stored_name, folder, en
             is not None
         )
 
-    if config.s3_client is not None and b2_key:
+    if config.s3_client is not None and manifest_key:
         try:
-            b2_head = config.s3_client.head_object(Bucket=B2_BUCKET_NAME, Key=b2_key)
+            b2_head = config.s3_client.head_object(Bucket=B2_BUCKET_NAME, Key=manifest_key)
             b2_object_size = b2_head.get("ContentLength")
         except Exception as e:
             b2_object_size = "unknown"
             print(
                 "DECRYPT_DIAG b2_head_failed "
                 f"operation={operation} username={username} stored_name={stored_name} "
-                f"folder={folder!r} b2_key={b2_key} error={type(e).__name__}: {e}"
+                f"folder={folder!r} manifest_key={manifest_key} error={type(e).__name__}: {e}"
             )
 
     print(
@@ -60,7 +61,7 @@ def get_file_key_with_decryption_log(username, password, stored_name, folder, en
         f"file_key_row_found={key_row_found} "
         f"source={source} encrypted_bytes_len={encrypted_size} "
         f"b2_object_size_bytes={b2_object_size} db_size_bytes={db_size} "
-        f"b2_key={b2_key}"
+        f"manifest_key={manifest_key}"
     )
 
     if not file_row:
@@ -100,8 +101,21 @@ def get_file_key_with_decryption_log(username, password, stored_name, folder, en
         )
         return None, file_row, "rsa_unwrap_failed"
 
-def save_e2ee_file_record(username, stored_name, original_name, folder, enc_path, b2_key, file_key, preview_ext=None):
-    size_bytes = os.path.getsize(enc_path) if enc_path and os.path.exists(enc_path) else 0
+# Save file metadata and the encrypted file key to the database
+def save_e2ee_file_record(
+    username,
+    stored_name,
+    original_name,
+    folder,
+    storage_prefix,
+    manifest_key,
+    preview_key,
+    chunk_count,
+    file_key,
+    preview_ext=None,
+    size_bytes_override=None,
+):
+    size_bytes = int(size_bytes_override) if size_bytes_override is not None else 0
     file_id = upsert_file(
         username,
         stored_name,
@@ -109,99 +123,23 @@ def save_e2ee_file_record(username, stored_name, original_name, folder, enc_path
         folder or "",
         size_bytes,
         get_file_extension(original_name).lower(),
-        enc_path,
-        b2_key,
-        2,
+        storage_prefix=storage_prefix,
+        manifest_key=manifest_key,
+        preview_key=preview_key,
+        chunk_count=chunk_count,
         preview_ext=preview_ext,
     )
     encrypted_file_key = encrypt_file_key_for_user(file_key, username)
     upsert_file_key(username, stored_name, folder or "", username, encrypted_file_key, "owner")
     return file_id
 
-def decrypt_file(input_path, key, output_path, chunk_size=1024 * 1024 * 4):
-    with open(input_path, "rb") as fin:
-        nonce = fin.read(16)
-        fin.seek(-16, os.SEEK_END)
-        tag_pos = fin.tell()
-        fin.seek(16)
-        cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
-
-        with open(output_path, "wb") as fout:
-            while fin.tell() < tag_pos:
-                read_size = min(chunk_size, tag_pos - fin.tell())
-                chunk = fin.read(read_size)
-                if not chunk:
-                    break
-                fout.write(cipher.decrypt(chunk))
-
-        fin.seek(tag_pos)
-        tag = fin.read(16)
-        cipher.verify(tag)
-
-def cleanup_partial_encryptions(username, users_dir):
-    """
-    Clean up any .partial files from interrupted encryption.
-    Call this on login.
-    """
-    user_folder = os.path.join(users_dir, username)
-    enc_dir = os.path.join(user_folder, "encrypted")
-    if not os.path.exists(enc_dir):
-        return
-    partial_files = []
-    for root, dirs, files in os.walk(enc_dir):
-        for file in files:
-            if file.endswith('.partial'):
-                partial_files.append(os.path.join(root, file))
-    for partial_path in partial_files:
-        try:
-            os.remove(partial_path)
-            print(f"Cleaned up partial encryption: {partial_path}")
-        except Exception as e:
-            print(f"Failed to clean up {partial_path}: {e}")
-
-def verify_and_cleanup_on_login(username, key, users_dir):
-    """
-    On login, check for any decrypted files that have valid encrypted versions.
-    This handles cases where encryption completed but deletion failed.
-    """
-    user_folder = os.path.join(users_dir, username)
-    dec_dir = os.path.join(user_folder, "decrypted")
-    enc_dir = os.path.join(user_folder, "encrypted")
-    cleanup_partial_encryptions(username, users_dir)
-    if not os.path.exists(dec_dir) or not os.path.exists(enc_dir):
-        return
-    for root, dirs, files in os.walk(dec_dir):
-        rel_path = os.path.relpath(root, dec_dir)
-
-        for file in files:
-            dec_path = os.path.join(root, file)
-
-            if rel_path != '.':
-                enc_subdir = os.path.join(enc_dir, rel_path)
-            else:
-                enc_subdir = enc_dir
-
-            enc_path = os.path.join(enc_subdir, file + '.e')
-
-            if os.path.exists(enc_path) and not os.path.exists(enc_path + '.partial'):
-                if os.path.getmtime(enc_path) >= os.path.getmtime(dec_path):
-                    dec_size = os.path.getsize(dec_path)
-                    enc_size = os.path.getsize(enc_path)
-
-                    if enc_size > (dec_size * 0.95):
-                        try:
-                            os.remove(dec_path)
-                            print(f"Login cleanup: Removed {dec_path}")
-                        except Exception as e:
-                            print(f"Login cleanup failed for {dec_path}: {e}")
-
+# Get the full filesystem path for a user's local storage folder
 def get_user_path(username, filetype, folder=''):
-    """Get user folder path with optional subfolder"""
     base = os.path.join(users_dir, username, filetype)
     return os.path.join(base, folder) if folder else base
 
+# Format a file size in bytes to a human-readable format with 2 decimal places
 def format_file_size_precise(size_bytes):
-    """Convert bytes to human readable format with two decimal places."""
     size_bytes = float(size_bytes or 0)
     for unit in ['B', 'KB', 'MB', 'GB']:
         if size_bytes < 1024:
@@ -209,11 +147,13 @@ def format_file_size_precise(size_bytes):
         size_bytes /= 1024
     return f"{size_bytes:.2f} TB"
 
+# Calculate the storage usage percentage
 def _storage_percent(used_bytes, limit_bytes):
     if not limit_bytes:
         return 0
     return round(min((used_bytes / limit_bytes) * 100, 100), 1)
 
+# Determine the status of a storage quota (ok, warning, or full)
 def _quota_status(used_bytes, limit_bytes):
     if used_bytes >= limit_bytes:
         return "full"
@@ -221,6 +161,7 @@ def _quota_status(used_bytes, limit_bytes):
         return "warning"
     return "ok"
 
+# Construct a dictionary containing detailed storage usage statistics
 def _build_usage_payload(used_bytes, file_count, limit_bytes):
     remaining_bytes = max(limit_bytes - used_bytes, 0)
     return {
@@ -235,8 +176,8 @@ def _build_usage_payload(used_bytes, file_count, limit_bytes):
         'status': _quota_status(used_bytes, limit_bytes),
     }
 
+# Retrieve storage usage statistics for all users and the system total
 def get_all_users_storage_usage(users):
-    """Get storage usage for all registered users plus aggregate totals."""
     user_usage = {}
     total_used = 0
     total_files = 0
@@ -253,11 +194,8 @@ def get_all_users_storage_usage(users):
         'per_user_limit': format_file_size_precise(USER_STORAGE_LIMIT_BYTES),
     }
 
+# Retrieve global bucket storage and limit statistics from B2
 def get_bucket_usage():
-    """
-    Get bucket storage usage by listing all objects.
-    Returns usage stats against Backblaze free tier limits.
-    """
     FREE_STORAGE_BYTES = TOTAL_STORAGE_LIMIT_BYTES
     FREE_EGRESS_BYTES = 1 * 1024 * 1024 * 1024  
     FREE_CLASS_B = 2500    
@@ -316,30 +254,4 @@ def get_bucket_usage():
         'users': user_breakdown
     }
 
-def pull_single_file_from_b2(username, rel_key):
-    """Pull a single file from B2 to local storage."""
-    if not config.s3_client:
-        return False, "B2 not configured"
 
-    b2_key = f"{username}/encrypted/{rel_key}"
-    enc_bytes = b2_download_bytes(b2_key)
-    if not enc_bytes:
-        return False, "File not found in bucket"
-
-    user_enc_dir = os.path.join(users_dir, username, "encrypted")
-    local_path = os.path.join(user_enc_dir, rel_key.replace('/', os.sep))
-    os.makedirs(os.path.dirname(local_path), exist_ok=True)
-
-    with open(local_path, 'wb') as f:
-        f.write(enc_bytes)
-
-    return True, "Downloaded to local"
-
-def delete_single_file_from_b2(username, rel_key):
-    """Delete a single file from B2 only (keep local copy)."""
-    if not config.s3_client:
-        return False, "B2 not configured"
-
-    b2_key = f"{username}/encrypted/{rel_key}"
-    success = b2_delete_object(b2_key)
-    return success, "Deleted from cloud" if success else "Delete failed"

@@ -1,8 +1,5 @@
 """
-app/services/previews.py
-
-Client-generated preview handling. Previews are passed as raw bytes;
-this module is framework-agnostic.
+Handling for client-generated previews like thumbnails and video filmstrips.
 """
 import os
 
@@ -10,19 +7,8 @@ from config import CACHE_DIR as cache_dir
 from app.services.crypto import derive_key, encrypt_file
 from app.services.storage import upload_cache_to_b2
 
+# Encrypt and save a client-supplied preview to local cache and B2
 def save_preview_bytes(hashed_name: str, preview_bytes: bytes, preview_kind: str):
-    """
-    Save a client-supplied preview (image thumbnail or video strip) to the
-    local cache (encrypted) and upload to B2.
-
-    Args:
-        hashed_name:   stored name of the parent file (no extension)
-        preview_bytes: raw bytes of the preview image/video
-        preview_kind:  "image" or "video"
-
-    Returns:
-        The preview suffix string (e.g. "_thumb.jpg.e") on success, or None.
-    """
     suffixes = {
         "image": "_thumb.jpg.e",
         "video": "_strip.jpg.e",
@@ -54,6 +40,6 @@ def save_preview_bytes(hashed_name: str, preview_bytes: bytes, preview_kind: str
             except Exception:
                 pass
 
+# Deprecated shim for saving client previews
 def save_client_preview(index: int, hashed_name: str):
-    """Deprecated shim — returns None. Use save_preview_bytes() instead."""
     return None

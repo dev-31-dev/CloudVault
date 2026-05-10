@@ -29,9 +29,10 @@ create table if not exists public.files (
   folder text not null default '',
   size_bytes bigint not null default 0,
   mime_type text,
-  encrypted_path text,
-  b2_key text,
-  encryption_version integer not null default 2,
+  storage_prefix text,
+  manifest_key text,
+  preview_key text,
+  chunk_count integer,
   created_at text not null default now()::text,
   updated_at text not null default now()::text,
   unique (owner_username, folder, stored_name)
@@ -39,9 +40,10 @@ create table if not exists public.files (
 
 alter table public.files
   add column if not exists mime_type text,
-  add column if not exists encrypted_path text,
-  add column if not exists b2_key text,
-  add column if not exists encryption_version integer not null default 2,
+  add column if not exists storage_prefix text,
+  add column if not exists manifest_key text,
+  add column if not exists preview_key text,
+  add column if not exists chunk_count integer,
   add column if not exists created_at text not null default now()::text,
   add column if not exists updated_at text not null default now()::text;
 

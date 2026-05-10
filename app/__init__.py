@@ -31,22 +31,7 @@ async def lifespan(app: FastAPI):
     init_b2_session()
     _patch_config_globals()
 
-    import asyncio
-    if config.B2_BUCKET_NAME and config.B2_KEY_ID:
-        async def _bg_sync():
-            from app.core.dependencies import run_sync
-            from app.services.sync import sync_local_to_b2
-            try:
-                result = await run_sync(sync_local_to_b2)
-                print(
-                    f"Startup sync: {result.get('uploaded', 0)} new, "
-                    f"{result.get('skipped', 0)} skipped, "
-                    f"{result.get('errors', 0)} errors."
-                )
-            except Exception as exc:
-                print(f"Startup sync failed: {exc}")
 
-        asyncio.create_task(_bg_sync())
 
     yield
 

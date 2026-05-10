@@ -161,6 +161,39 @@
         fileLabel.textContent = authData.original_name || filename;
         document.title = (authData.original_name || filename) + ' \u2014 CloudVault';
 
+        const isOwnedViewer = document.body.classList.contains('sp-active');
+
+        if (authData.chunked && authData.stream_url) {
+          statusDiv.innerText = "Opening encrypted stream\u2026";
+          const streamSrc = authData.stream_url;
+          statusDiv.style.display = 'none';
+
+          if (authData.mime.startsWith('video/')) {
+            const video = document.createElement('video');
+            video.controls = true;
+            video.autoplay = true;
+            video.src = streamSrc;
+            if (isOwnedViewer) video.addEventListener('contextmenu', e => e.preventDefault());
+            container.appendChild(video);
+          } else if (authData.mime.startsWith('audio/')) {
+            const audio = document.createElement('audio');
+            audio.controls = true;
+            audio.autoplay = true;
+            audio.src = streamSrc;
+            container.appendChild(audio);
+          } else if (authData.mime.startsWith('image/')) {
+            const img = document.createElement('img');
+            img.src = streamSrc;
+            if (isOwnedViewer) img.addEventListener('contextmenu', e => e.preventDefault());
+            container.appendChild(img);
+          } else {
+            statusDiv.style.display = 'block';
+            statusDiv.innerText = "Starting download\u2026";
+            window.location.href = streamSrc;
+          }
+          return;
+        }
+
         statusDiv.innerText = "Downloading encrypted file\u2026";
         const fileRes = await fetch(authData.url);
         if (!fileRes.ok) throw new Error(`File fetch failed (${fileRes.status})`);
@@ -194,12 +227,10 @@
         const url  = URL.createObjectURL(blob);
         statusDiv.style.display = 'none';
 
-        const isOwned = document.body.classList.contains('sp-active');
-
         if (authData.mime.startsWith('image/')) {
           const img = document.createElement('img');
           img.src = url;
-          if (isOwned) img.addEventListener('contextmenu', e => e.preventDefault());
+          if (isOwnedViewer) img.addEventListener('contextmenu', e => e.preventDefault());
           container.appendChild(img);
 
         } else if (authData.mime.startsWith('video/')) {
@@ -207,7 +238,7 @@
           video.controls = true;
           video.autoplay = true;
           video.src = url;
-          if (isOwned) video.addEventListener('contextmenu', e => e.preventDefault());
+          if (isOwnedViewer) video.addEventListener('contextmenu', e => e.preventDefault());
           container.appendChild(video);
 
         } else if (authData.mime.startsWith('audio/')) {

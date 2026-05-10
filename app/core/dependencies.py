@@ -1,11 +1,5 @@
 """
-app/core/dependencies.py
-
-Provides async-safe, request-scoped (and app-scoped) dependencies.
-
-Clients initialised here:
-  • Supabase  — sync client, wrapped in thread-pool where needed
-  • aioboto3  — async S3 session / client for B2
+Core dependencies for Supabase and B2 storage.
 """
 from __future__ import annotations
 
@@ -19,9 +13,11 @@ from supabase import create_client, Client
 
 import config
 
+# Global clients
 _supabase_client: Optional[Client] = None
 _b2_session: Optional[aioboto3.Session] = None
 
+# Initialize the Supabase client
 def init_supabase() -> Optional[Client]:
     global _supabase_client
     if (
@@ -36,10 +32,11 @@ def init_supabase() -> Optional[Client]:
             print(f"WARN  Supabase init failed: {exc}")
     return _supabase_client
 
+# Get the Supabase client
 def get_supabase() -> Optional[Client]:
-    """Return the global supabase client (may be None if not configured)."""
     return _supabase_client
 
+# Initialize the B2 session
 def init_b2_session() -> Optional[aioboto3.Session]:
     global _b2_session
     if (
@@ -53,16 +50,12 @@ def init_b2_session() -> Optional[aioboto3.Session]:
         print("OK  aioboto3 B2 session ready.")
     return _b2_session
 
+# Get the B2 session
 def get_b2_session() -> Optional[aioboto3.Session]:
     return _b2_session
 
+# Provide a context manager for the B2 client
 def b2_client_context():
-    """
-    Usage::
-
-        async with b2_client_context() as s3:
-            await s3.upload_file(...)
-    """
     session = get_b2_session()
     if session is None:
         return None
@@ -74,8 +67,8 @@ def b2_client_context():
         config=Config(signature_version="s3v4"),
     )
 
+# Patch global configuration with initialized clients
 def _patch_config_globals():
-    """Called once during lifespan after clients are ready."""
     import config as _cfg
     import boto3
     from botocore.config import Config as _Config
@@ -104,8 +97,8 @@ def _patch_config_globals():
     else:
         _cfg.s3_client = None  
 
+# Run a synchronous function in a background thread
 async def run_sync(func, *args, **kwargs):
-    """Run a blocking (sync) function in the default thread-pool executor."""
     loop = asyncio.get_event_loop()
     if kwargs:
         func = functools.partial(func, **kwargs)

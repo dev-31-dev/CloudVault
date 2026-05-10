@@ -1,13 +1,13 @@
+"""
+Database operations for sharing files in Supabase.
+"""
 import config
 from .core import utc_now
 
+# Create a new share link for a file
 def create_share_link(owner_username, stored_name, folder, token, url_secret,
                       encrypted_share_key, expires_at=None, max_visits=None,
                       sync_remote=True):
-    """
-    Signature changed: takes owner_username/stored_name/folder directly
-    instead of a SQLite file_id foreign key.
-    """
     folder = folder or ""
     if config.supabase is None:
         return
@@ -26,6 +26,7 @@ def create_share_link(owner_username, stored_name, folder, token, url_secret,
     except Exception as e:
         print(f"Supabase create_share_link error: {e}")
 
+# Get share link details using a unique token
 def get_share_link(token):
     if config.supabase is None:
         return None
@@ -42,6 +43,7 @@ def get_share_link(token):
         print(f"Supabase get_share_link error: {e}")
         return None
 
+# List all share links created by a specific user
 def list_share_links(owner_username):
     if config.supabase is None:
         return []
@@ -74,6 +76,7 @@ def list_share_links(owner_username):
         print(f"Supabase list_share_links error: {e}")
         return []
 
+# Revoke an existing share link
 def revoke_share_link(token, owner_username):
     if config.supabase is None:
         return
@@ -85,6 +88,7 @@ def revoke_share_link(token, owner_username):
     except Exception as e:
         print(f"Supabase revoke_share_link error: {e}")
 
+# Increment the view or download counter for a share link
 def increment_share_counter(token, counter_name):
     if counter_name not in {"view_count", "download_count"}:
         raise ValueError("Invalid share counter")
