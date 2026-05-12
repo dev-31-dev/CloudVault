@@ -1,10 +1,17 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <title>CloudVault Viewer</title>
   <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
     body {
       background: #0f172a;
@@ -21,17 +28,22 @@
       align-items: center;
       gap: 12px;
       padding: 12px 20px;
-      background: rgba(255,255,255,0.05);
-      border-bottom: 1px solid rgba(255,255,255,0.08);
+      background: rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       flex-shrink: 0;
     }
+
     #viewer-bar a {
       color: #ff784b;
       text-decoration: none;
       font-size: 14px;
       font-weight: 600;
     }
-    #viewer-bar a:hover { text-decoration: underline; }
+
+    #viewer-bar a:hover {
+      text-decoration: underline;
+    }
+
     #viewer-filename {
       flex: 1;
       font-size: 14px;
@@ -40,6 +52,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
     #download-btn {
       border: 1px solid #ff784b;
       background: transparent;
@@ -51,7 +64,11 @@
       cursor: pointer;
       text-decoration: none;
     }
-    #download-btn:hover { background: #ff784b; color: white; }
+
+    #download-btn:hover {
+      background: #ff784b;
+      color: white;
+    }
 
     /* Media area */
     #media-wrap {
@@ -61,12 +78,14 @@
       justify-content: center;
       padding: 20px;
     }
+
     #media-container {
       max-width: 100%;
       display: flex;
       align-items: center;
       justify-content: center;
     }
+
     #media-container img,
     #media-container video {
       max-width: 100%;
@@ -74,6 +93,7 @@
       object-fit: contain;
       border-radius: 8px;
     }
+
     #status {
       font-size: 16px;
       color: #94a3b8;
@@ -91,11 +111,16 @@
       width: 100vw;
       height: 100vh;
     }
-    body.sp-active #sp-overlay { display: block; }
+
+    body.sp-active #sp-overlay {
+      display: block;
+    }
+
     body.sp-active #media-container img,
     body.sp-active #media-container video {
       -webkit-touch-callout: none;
     }
+
     /* Badge in the top bar indicating watermark is active */
     .sp-badge {
       display: none;
@@ -103,21 +128,43 @@
       font-weight: 700;
       padding: 3px 10px;
       border-radius: 20px;
-      background: rgba(255,120,75,0.15);
-      border: 1px solid rgba(255,120,75,0.4);
+      background: rgba(255, 120, 75, 0.15);
+      border: 1px solid rgba(255, 120, 75, 0.4);
       color: #ff784b;
       letter-spacing: 0.04em;
     }
-    body.sp-active .sp-badge { display: inline-flex; align-items: center; gap: 5px; }
+
+    body.sp-active .sp-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Print protection */
+    @media print {
+      body.sp-active #sp-overlay {
+        display: block !important;
+        position: fixed !important;
+        opacity: 1 !important;
+      }
+
+      /* Optional: hide media when printing to force screenshots */
+      body.sp-active #media-container {
+        display: none !important;
+      }
+    }
   </style>
 </head>
+
 <body>
   <div id="viewer-bar">
     <a href="javascript:history.back()">&#8592; Back</a>
     <span id="viewer-filename">Loading&hellip;</span>
-    <span class="sp-badge" title="This link has a visible identity watermark. Any screenshot is traceable.">&#128274; Watermarked</span>
+    <span class="sp-badge" title="This link has a visible identity watermark. Any screenshot is traceable.">&#128274;
+      Watermarked</span>
     {% if filename and filename != 'None' %}
-    <a id="download-btn" href="{{ url_for('download_file', filetype='file', filename=filename) }}?folder={{ folder }}">Download</a>
+    <a id="download-btn"
+      href="{{ url_for('download_file', filetype='file', filename=filename) }}?folder={{ folder }}">Download</a>
     {% endif %}
   </div>
 
@@ -131,9 +178,9 @@
 
   <script>
     async function loadFile() {
-      const filename    = "{{ filename }}";
-      const folder      = "{{ folder }}";
-      const shareToken  = "{{ share_token }}";
+      const filename = "{{ filename }}";
+      const folder = "{{ folder }}";
+      const shareToken = "{{ share_token }}";
       const shareSecret = "{{ share_secret }}";
 
       const statusDiv = document.getElementById('status');
@@ -145,6 +192,17 @@
       if (isProtected) {
         document.body.classList.add('sp-active');
         renderWatermark('{{ session_username | default("") }}');
+
+        // Global protection listeners
+        window.addEventListener('contextmenu', e => e.preventDefault());
+        window.addEventListener('dragstart', e => e.preventDefault());
+        window.addEventListener('keydown', e => {
+          // Prevent Ctrl+S, Ctrl+P, Ctrl+U (view source)
+          if (e.ctrlKey && ['s', 'p', 'u'].includes(e.key.toLowerCase())) {
+            e.preventDefault();
+            alert('This action is disabled for protected content.');
+          }
+        });
       }
 
       try {
@@ -200,13 +258,13 @@
         const encBuffer = await fileRes.arrayBuffer();
 
         statusDiv.innerText = "Decrypting client-side\u2026";
-        const keyBytes   = new Uint8Array(authData.key.match(/.{1,2}/g).map(b => parseInt(b, 16)));
-        const encBytes   = new Uint8Array(encBuffer);
+        const keyBytes = new Uint8Array(authData.key.match(/.{1,2}/g).map(b => parseInt(b, 16)));
+        const encBytes = new Uint8Array(encBuffer);
 
         if (encBytes.length < 32) throw new Error("File too short to be valid encrypted data");
 
-        const nonce      = encBytes.slice(0, 16);
-        const tag        = encBytes.slice(encBytes.length - 16);
+        const nonce = encBytes.slice(0, 16);
+        const tag = encBytes.slice(encBytes.length - 16);
         const ciphertext = encBytes.slice(16, encBytes.length - 16);
 
         // AES-GCM: Web Crypto expects ciphertext + tag concatenated
@@ -224,7 +282,7 @@
         );
 
         const blob = new Blob([plain], { type: authData.mime });
-        const url  = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(blob);
         statusDiv.style.display = 'none';
 
         if (authData.mime.startsWith('image/')) {
@@ -269,9 +327,14 @@
      * on the #sp-overlay canvas. Survives any screen recording or
      * screenshot tool because it’s rendered into the DOM, not via DRM.
      * The goal is forensic traceability, not prevention.
+     *
+     * PROTECTION: Includes MutationObserver and heartbeat to prevent
+     * deletion/hiding via DevTools.
      */
     function renderWatermark(label) {
       const canvas = document.getElementById('sp-overlay');
+      const container = document.getElementById('media-container');
+      const statusDiv = document.getElementById('status');
       if (!canvas) return;
 
       const text = label
@@ -279,14 +342,17 @@
         : 'CloudVault \u00b7 Protected';
 
       function draw() {
-        canvas.width  = window.innerWidth;
+        if (!document.body.classList.contains('sp-active')) {
+          document.body.classList.add('sp-active');
+        }
+        canvas.width = window.innerWidth;
         canvas.height = window.innerHeight;
         const ctx = canvas.getContext('2d');
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         ctx.save();
-        ctx.font        = '14px system-ui, sans-serif';
-        ctx.fillStyle   = 'rgba(255, 255, 255, 0.12)';
+        ctx.font = '14px system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
         ctx.textBaseline = 'middle';
 
         // Tile the watermark text diagonally across the canvas
@@ -303,11 +369,64 @@
       }
 
       draw();
-      // Redraw if viewport resizes (landscape/portrait switch on mobile)
       window.addEventListener('resize', draw, { passive: true });
+
+      // --- TAMPER PROTECTION ---
+
+      const fail = () => {
+        container.style.display = 'none';
+        statusDiv.style.display = 'block';
+        statusDiv.innerHTML = '<span style="color:#ef4444; font-weight:bold;">Security Alert:</span> Protection tampered with. Access revoked.';
+        statusDiv.style.color = '#ef4444';
+      };
+
+      // 1. MutationObserver: Detect if element is removed or styles changed
+      const observer = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+          // If the canvas itself is modified or removed
+          if (mutation.target === canvas || mutation.removedNodes.length > 0) {
+            const style = window.getComputedStyle(canvas);
+            if (
+              !document.getElementById('sp-overlay') ||
+              style.display === 'none' ||
+              style.visibility === 'hidden' ||
+              parseFloat(style.opacity) < 0.1 ||
+              parseInt(style.zIndex) < 100
+            ) {
+              fail();
+            }
+          }
+          // If body class is tampered with
+          if (mutation.target === document.body && !document.body.classList.contains('sp-active')) {
+            document.body.classList.add('sp-active'); // Try to restore
+            if (!document.body.classList.contains('sp-active')) fail();
+          }
+        }
+      });
+
+      observer.observe(document.body, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+        attributeFilter: ['style', 'class', 'hidden']
+      });
+
+      // 2. Heartbeat: Periodic check in case observer is bypassed
+      setInterval(() => {
+        const currentCanvas = document.getElementById('sp-overlay');
+        if (!currentCanvas || currentCanvas !== canvas) {
+          fail();
+          return;
+        }
+        const style = window.getComputedStyle(canvas);
+        if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) < 0.1) {
+          fail();
+        }
+      }, 2000);
     }
 
     window.onload = loadFile;
   </script>
 </body>
+
 </html>
