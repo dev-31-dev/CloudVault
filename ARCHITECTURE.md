@@ -1,70 +1,132 @@
-# CloudVault Architecture & Data Flow
+# CloudVault Architecture
 
-CloudVault is built on a modern asynchronous ASGI architecture using FastAPI, designed to handle large-scale file operations while maintaining strict End-to-End Encryption (E2EE) standards.
-
-## 📐 System Architecture
-
-CloudVault follows a "Zero-Knowledge" storage model. The server acts as a facilitator for encrypted data but never possesses the raw plaintext keys for user files unless a user is actively authenticated.
+CloudVault has two storage backends behind one FastAPI app. The `LOCAL_MODE` environment variable is the mode boundary.
 
 ```mermaid
-graph TD
-    User((User))
-    LB[FastAPI / Uvicorn]
-    Session[(Encrypted Session Cookie)]
-    
-    subgraph "Encryption Layer"
-        RSA[RSA Key Wrapping]
-        AES[AES-GCM Chunked Encryption]
+flowchart TD
+    Browser[Browser]
+    App[FastAPI App]
+    Session[Session Cookie]
+
+    subgraph Shared
+        Auth[Auth Routers]
+        Files[File/View Routers]
+        Crypto[AES-GCM + RSA Key Wrapping]
+        Templates[Jinja Templates]
     end
-    
-    subgraph "Storage Layer"
-        Supa[(Supabase Metadata)]
-        B2[(Backblaze B2 Chunks)]
-        Disk[(Local Encrypted Cache)]
+
+    subgraph LocalMode["LOCAL_MODE=true"]
+        OfflineModels[app/offline/models SQLite]
+        OfflineServices[app/offline/services Local Disk]
+        OfflineStorage[app/offline/routers Local Presigned PUT/GET]
+        OfflineTemplates[templates/offline Overrides]
+        SQLite[(SQLite DB)]
+        LocalDisk[(DATA_DIR encrypted chunks/cache)]
     end
-    
-    User <--> LB
-    LB <--> Session
-    LB <--> RSA
-    LB <--> AES
-    RSA <--> Supa
-    AES <--> B2
-    AES <--> Disk
+
+    subgraph OnlineMode["LOCAL_MODE=false"]
+        OnlineModels[app/models Supabase]
+        OnlineServices[app/services B2]
+        Supabase[(Supabase)]
+        B2[(Backblaze B2)]
+        OnlineTemplates[templates Default UI]
+    end
+
+    Browser <--> App
+    App <--> Session
+    App --> Auth
+    App --> Files
+    App --> Crypto
+    Templates --> OfflineTemplates
+    Templates --> OnlineTemplates
+
+    App -->|LOCAL_MODE=true| OfflineModels
+    App -->|LOCAL_MODE=true| OfflineServices
+    Browser -->|local PUT/GET| OfflineStorage
+    OfflineModels --> SQLite
+    OfflineServices --> LocalDisk
+    OfflineStorage --> LocalDisk
+
+    App -->|LOCAL_MODE=false| OnlineModels
+    App -->|LOCAL_MODE=false| OnlineServices
+    Browser -->|presigned PUT/GET| B2
+    OnlineModels --> Supabase
+    OnlineServices --> B2
 ```
 
-## 🔐 The Encryption Lifecycle
+## Mode Boundary
 
-### 1. Identity & Key Management
-*   **User Keys:** Upon registration, each user is assigned a 2048-bit RSA keypair.
-*   **Protection:** The private key is encrypted using `AES-GCM` with a key derived from the user's password via `Scrypt`. 
-*   **Storage:** Public keys are stored in plaintext in the `users` table, while encrypted private keys are stored securely.
+`LOCAL_MODE=true` keeps local/offline logic separate:
 
-### 2. File Encryption (Upload)
-1.  A random 32-byte **File Key** is generated for each upload.
-2.  The file is split into 4MB chunks.
-3.  Each chunk is encrypted with `AES-GCM` using the File Key.
-4.  The File Key is then "wrapped" (encrypted) with the user's RSA Public Key.
-5.  Only the wrapped key is stored in the database.
+- SQLite schema and access: `app/offline/database.py`, `app/offline/models/`
+- Local disk storage and previews: `app/offline/services/`
+- Local presigned-style storage endpoints: `app/offline/routers/storage.py`
+- Offline UI overrides: `templates/offline/`
+- Sharing is disabled and hidden in local mode.
 
-### 3. File Decryption (Streaming)
-1.  The user provides their password via a session-protected route.
-2.  The server uses the password to decrypt the user's RSA Private Key.
-3.  The RSA Private Key is used to unwrap the File Key.
-4.  The File Key is then used to decrypt chunks on-the-fly as they are streamed from B2 or Disk.
+`LOCAL_MODE=false` uses:
 
-## 📦 Data Storage Strategy
+- Supabase models in `app/models/`
+- B2 storage services in `app/services/`
+- Default templates in `templates/`
+- Online share-link features.
 
-*   **Metadata (Supabase):** Manages file names, sizes, folder structures, and wrapped encryption keys. It is the "source of truth" for the application state.
-*   **Object Storage (Backblaze B2):** Stores the actual encrypted chunks. Files are stored as a manifest file (`manifest.e`) and a series of chunk files (`000001.e`, etc.).
-*   **Caching (Local Disk):** Encrypted chunks and previews are cached locally to reduce B2 egress costs and improve dashboard responsiveness.
+## Encryption Lifecycle
 
-## 🚀 Key Implementation Patterns
+1. On registration, each user receives an RSA keypair.
+2. The private key is protected by the user password.
+3. Each file upload gets a random 32-byte file key.
+4. Chunks are encrypted with AES-GCM.
+5. A small encrypted `manifest.e` records plaintext size, chunk size, and chunk count.
+6. The file key is wrapped for the owner and stored in the active metadata backend.
+7. Viewing/downloading unwraps the file key after session validation and streams decrypted ranges.
 
-### Asynchronous I/O
-FastAPI's event loop is never blocked. Blocking operations (like RSA wrapping or heavy AES encryption) are offloaded to a thread pool using the `run_sync` wrapper.
+## Local Upload Flow
 
-### Chunked Streaming
-For large media files, CloudVault implements a custom streaming iterator that fetches only the required encrypted chunks from B2, decrypts them in memory, and yields the plaintext to the browser. This allows for seamless seeking and low memory overhead.
+```text
+Browser -> FastAPI /api/upload/init
+Browser -> app/offline/routers/storage.py PUT encrypted chunks
+Browser -> app/offline/routers/storage.py PUT manifest.e
+Browser -> FastAPI /api/upload/complete
+FastAPI -> SQLite metadata + wrapped file key
+```
 
-### Background Synchronization
-Uploads are saved to the local encrypted cache first. A background worker then synchronizes these files to Backblaze B2, ensuring the UI remains responsive even during large transfers.
+## Online Upload Flow
+
+```text
+Browser -> FastAPI /api/upload/init
+Browser -> Backblaze B2 presigned PUT encrypted chunks
+Browser -> Backblaze B2 presigned PUT manifest.e
+Browser -> FastAPI /api/upload/complete
+FastAPI -> Supabase metadata + wrapped file key
+```
+
+## Storage Layout
+
+Local mode stores data under `DATA_DIR`:
+
+```text
+DATA_DIR/
+  cloudvault_offline.db
+  users/
+    {username}/encrypted/{folder}/{stored_name}/
+      manifest.e
+      chunks/000000.e
+  cache/
+    {stored_name}_thumb.jpg.e
+    {stored_name}_strip.jpg.e
+```
+
+Online mode mirrors the encrypted object keys in B2:
+
+```text
+{username}/encrypted/{folder}/{stored_name}/manifest.e
+{username}/encrypted/{folder}/{stored_name}/chunks/000000.e
+cache/{stored_name}_thumb.jpg.e
+```
+
+## Runtime Notes
+
+- Blocking crypto, SQLite, Supabase, and B2 calls are run through `run_sync`.
+- Preview cache cleanup runs after successful user login and removes orphan preview files.
+- Docker compose defaults to local mode and persists `DATA_DIR` through `./local_data`.

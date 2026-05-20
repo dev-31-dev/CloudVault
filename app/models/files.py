@@ -151,6 +151,22 @@ def move_file(owner_username, stored_name, current_folder, target_folder):
     except Exception as e:
         print(f"Supabase move_file error: {e}")
 
+# Rename a file's display name without changing its encrypted storage key
+def rename_file(owner_username, stored_name, folder, new_original_name):
+    if config.supabase is None:
+        return
+    try:
+        config.supabase.table("files").update({
+            "original_name": new_original_name,
+            "updated_at": utc_now(),
+        }).match({
+            "owner_username": owner_username,
+            "folder": folder or "",
+            "stored_name": stored_name,
+        }).execute()
+    except Exception as e:
+        print(f"Supabase rename_file error: {e}")
+
 # Save or update an encrypted file key for a user
 def upsert_file_key(owner_username, stored_name, folder, username, encrypted_file_key, access_role="owner"):
     folder = folder or ""

@@ -13,7 +13,7 @@ import logging
 import traceback
 
 import aiofiles
-from fastapi import APIRouter, Form, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from Crypto.Random import get_random_bytes
 
@@ -21,7 +21,10 @@ import config
 from app.core.dependencies import run_sync
 from app.core.security import flash, get_flashed_messages, require_login
 from app.core.templates import templates
-from app.services.previews import save_preview_bytes
+if getattr(config, 'LOCAL_MODE', False):
+    from app.offline.services.previews import save_preview_bytes
+else:
+    from app.services.previews import save_preview_bytes
 
 router = APIRouter()
 
@@ -43,42 +46,66 @@ def _parse_supabase_ts(ts: str | None) -> float:
 
 # List files for a specific user and folder
 def _list_files(username, folder):
-    from app.models.files import list_files
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import list_files
+    else:
+        from app.models.files import list_files
     return list_files(username, folder)
 
 # List all share links for a user
 def _list_share_links(username):
-    from app.models.shares import list_share_links
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import list_share_links
+    else:
+        from app.models.shares import list_share_links
     return list_share_links(username)
 
 # Get storage usage information for a user
 def _get_storage_usage(username):
-    from app.services.storage import get_user_storage_usage
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_user_storage_usage
+    else:
+        from app.services.storage import get_user_storage_usage
     return get_user_storage_usage(username)
 
 # Get egress bandwidth usage for a user
 def _get_egress(username):
-    from app.services.storage import get_egress_usage
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_egress_usage
+    else:
+        from app.services.storage import get_egress_usage
     return get_egress_usage(username)
 
 # Sort a list of file information
 def _sort_files(files_info, sort_by):
-    from app.services.file_ops import sort_files
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import sort_files
+    else:
+        from app.services.file_ops import sort_files
     return sort_files(files_info, sort_by)
 
 # Format a file size in bytes into a human-readable string
 def _format_size(size):
-    from app.services.file_ops import format_file_size
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import format_file_size
+    else:
+        from app.services.file_ops import format_file_size
     return format_file_size(size)
 
 # Calculate the storage delta for a list of files being uploaded
 def _get_upload_delta(username, files, folder):
-    from app.services.storage import get_upload_storage_delta
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_upload_storage_delta
+    else:
+        from app.services.storage import get_upload_storage_delta
     return get_upload_storage_delta(username, files, folder)
 
 # Get the MIME type for a file based on its name
 def _get_mime(name):
-    from app.services.file_ops import get_mime_type
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import get_mime_type
+    else:
+        from app.services.file_ops import get_mime_type
     return get_mime_type(name)
 
 # Save an end-to-end encrypted file record to the database
@@ -95,7 +122,10 @@ def _save_e2ee_record(
     preview_ext=None,
     size_bytes_override=None,
 ):
-    from app.services.misc import save_e2ee_file_record
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.misc import save_e2ee_file_record
+    else:
+        from app.services.misc import save_e2ee_file_record
     return save_e2ee_file_record(
         username,
         stored_name,
@@ -110,30 +140,37 @@ def _save_e2ee_record(
         size_bytes_override=size_bytes_override,
     )
 
-# Update a file name in Supabase
-def _delete_from_supabase(username, filename, folder, new_name):
-    import config as _cfg
-    if _cfg.supabase is not None:
-        _cfg.supabase.table("files").update({"original_name": new_name}).match({
-            "owner_username": username,
-            "folder": folder or "",
-            "stored_name": filename,
-        }).execute()
+# Update a file display name in the active storage backend
+def _rename_file_record(username, filename, folder, new_name):
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import rename_file
+    else:
+        from app.models.files import rename_file
+    return rename_file(username, filename, folder or "", new_name)
 
 # Delete files from cloud storage and the database
 def _delete_files(username, filenames, folder):
-    from app.services.file_ops import delete_files_helper
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import delete_files_helper
+    else:
+        from app.services.file_ops import delete_files_helper
     return delete_files_helper(username, filenames, folder)
 
 def _delete_folder_complete(username, folder_path):
     import shutil
-    from app.services.chunked_storage import delete_b2_objects_with_prefix
-    from app.models.files import delete_files_in_folder
-    
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import delete_b2_objects_with_prefix
+    else:
+        from app.services.chunked_storage import delete_b2_objects_with_prefix
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import delete_files_in_folder
+    else:
+        from app.models.files import delete_files_in_folder
+
     folder_path = (folder_path or "").strip("/")
     if not folder_path:
         return
-        
+
     # Local delete
     user_folder = os.path.join(config.USERS_DIR, username)
     for ftype in ("encrypted", "decrypted"):
@@ -143,43 +180,61 @@ def _delete_folder_complete(username, folder_path):
                 shutil.rmtree(p)
             except Exception:
                 pass
-                
+
     # B2 Delete
     if config.s3_client:
         b2_prefix = f"{username}/encrypted/{folder_path}/"
         delete_b2_objects_with_prefix(b2_prefix)
-        
+
     # DB Delete
     delete_files_in_folder(username, folder_path)
 
 # Move files from one folder to another
 def _move_files(username, filenames, src_folder, tgt_folder):
-    from app.services.file_ops import move_files_helper
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import move_files_helper
+    else:
+        from app.services.file_ops import move_files_helper
     return move_files_helper(username, filenames, src_folder, tgt_folder)
 
 # Retrieve the encryption key for a file for a specific user
 def _get_file_key_for_user(username, password, filename, folder):
-    from app.services.misc import get_file_key_for_current_user
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.misc import get_file_key_for_current_user
+    else:
+        from app.services.misc import get_file_key_for_current_user
     return get_file_key_for_current_user(username, password, filename, folder)
 
 # Encrypt a file key for a new share link
 def _encrypt_key_for_share(file_key, token, secret):
-    from app.services.crypto import encrypt_file_key_for_share
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.crypto import encrypt_file_key_for_share
+    else:
+        from app.services.crypto import encrypt_file_key_for_share
     return encrypt_file_key_for_share(file_key, token, secret)
 
 # Create a new share record in the database
 def _create_share(username, filename, folder, token, secret, enc_key):
-    from app.models.shares import create_share_link
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import create_share_link
+    else:
+        from app.models.shares import create_share_link
     return create_share_link(username, filename, folder, token, secret, enc_key)
 
 # Get metadata for a specific file
 def _get_file(username, filename, folder):
-    from app.models.files import get_file
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import get_file
+    else:
+        from app.models.files import get_file
     return get_file(username, filename, folder)
 
 # List all share links for a user
 def _get_share_links_for_file(username):
-    from app.models.shares import list_share_links
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import list_share_links
+    else:
+        from app.models.shares import list_share_links
     return list_share_links(username)
 
 # Query folders associated with a user in Supabase
@@ -380,14 +435,26 @@ async def dashboard_upload(
     running_used = storage_usage["used_bytes"]
     limit_b = storage_usage["limit_bytes"]
 
-    from app.services.chunked_storage import (
-        PLAIN_CHUNK_SIZE_DEFAULT,
-        chunked_upload_session_abort,
-        chunked_upload_session_add_plain_chunk,
-        chunked_upload_session_create,
-        chunked_upload_session_finalize,
-    )
-    from app.services.file_ops import get_file_extension, get_file_hash
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import (
+            PLAIN_CHUNK_SIZE_DEFAULT,
+            chunked_upload_session_abort,
+            chunked_upload_session_add_plain_chunk,
+            chunked_upload_session_create,
+            chunked_upload_session_finalize,
+        )
+    else:
+        from app.services.chunked_storage import (
+            PLAIN_CHUNK_SIZE_DEFAULT,
+            chunked_upload_session_abort,
+            chunked_upload_session_add_plain_chunk,
+            chunked_upload_session_create,
+            chunked_upload_session_finalize,
+        )
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import get_file_extension, get_file_hash
+    else:
+        from app.services.file_ops import get_file_extension, get_file_hash
 
     upload_log = logging.getLogger("upload.dashboard")
 
@@ -405,7 +472,7 @@ async def dashboard_upload(
         file_key = get_random_bytes(32)
         upload_success = False
 
-        if not (config.s3_client and config.B2_BUCKET_NAME):
+        if not getattr(config, 'LOCAL_MODE', False) and not (config.s3_client and config.B2_BUCKET_NAME):
             return JSONResponse(
                 {"status": "error", "message": "Cloud storage not configured. V3 chunked upload requires B2."},
                 status_code=500,
@@ -523,13 +590,13 @@ async def cloud_file_delete(
     username = request.session["username"]
     filenames = filename or selected_files
     deleted_items = 0
-    
+
     if filenames:
         for i, fn in enumerate(filenames):
             ff = selected_folders[i] if i < len(selected_folders) else current_folder
             await run_sync(_delete_files, username, [fn], ff)
             deleted_items += 1
-            
+
     if selected_dirs:
         for d in selected_dirs:
             await run_sync(_delete_folder_complete, username, d)
@@ -554,7 +621,7 @@ async def cloud_file_rename(
 
     username = request.session["username"]
     if filename and new_name.strip():
-        await run_sync(_delete_from_supabase, username, filename, current_folder, new_name.strip())
+        await run_sync(_rename_file_record, username, filename, current_folder, new_name.strip())
         flash(request, "File renamed.")
 
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
@@ -623,3 +690,159 @@ async def cloud_files_bulk_move(
         flash(request, "Selected files moved.")
 
     return RedirectResponse(url=f"/dashboard?folder={target_folder or current_folder}", status_code=302)
+
+@router.get("/api/upload/get_url")
+async def api_get_upload_url(request: Request, filename: str, folder: str = ""):
+    if "username" not in request.session:
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+
+    username = request.session["username"]
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_presigned_upload_url
+    else:
+        from app.services.storage import get_presigned_upload_url
+    url = await run_sync(get_presigned_upload_url, username, filename, folder)
+    if not url:
+        return JSONResponse({"error": "Failed to generate upload URL"}, status_code=500)
+    return {"url": url, "method": "PUT"}
+
+@router.get("/api/upload/init")
+async def api_upload_init(request: Request, filename: str, size: int, folder: str = ""):
+    if "username" not in request.session:
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+    if size <= 0:
+        return JSONResponse({"error": "Empty files are not supported"}, status_code=400)
+    if not getattr(config, 'LOCAL_MODE', False) and not (config.s3_client and config.B2_BUCKET_NAME):
+        return JSONResponse({"error": "Cloud storage not configured"}, status_code=500)
+
+    username = request.session["username"]
+
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import (
+            PLAIN_CHUNK_SIZE_DEFAULT,
+            chunk_b2_key,
+            chunked_layout_prefix,
+            manifest_b2_key,
+        )
+    else:
+        from app.services.chunked_storage import (
+            PLAIN_CHUNK_SIZE_DEFAULT,
+            chunk_b2_key,
+            chunked_layout_prefix,
+            manifest_b2_key,
+        )
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import get_file_extension, get_file_hash
+    else:
+        from app.services.file_ops import get_file_extension, get_file_hash
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_presigned_put_url_for_key
+    else:
+        from app.services.storage import get_presigned_put_url_for_key
+
+    stored_name = get_file_hash(username, filename) + get_file_extension(filename)
+    folder = (folder or "").strip("/")
+    chunk_count = (size + PLAIN_CHUNK_SIZE_DEFAULT - 1) // PLAIN_CHUNK_SIZE_DEFAULT
+    chunk_urls = []
+
+    for idx in range(chunk_count):
+        key = chunk_b2_key(username, folder, stored_name, idx)
+        url = await run_sync(get_presigned_put_url_for_key, key, config.PRESIGNED_URL_EXPIRES_SECONDS)
+        if not url:
+            return JSONResponse({"error": "Failed to generate chunk upload URL"}, status_code=500)
+        chunk_urls.append({"index": idx, "key": key, "url": url})
+
+    man_key = manifest_b2_key(username, folder, stored_name)
+    man_url = await run_sync(get_presigned_put_url_for_key, man_key, config.PRESIGNED_URL_EXPIRES_SECONDS)
+    if not man_url:
+        return JSONResponse({"error": "Failed to generate manifest upload URL"}, status_code=500)
+
+    return {
+        "stored_name": stored_name,
+        "storage_prefix": chunked_layout_prefix(username, folder, stored_name) + "/",
+        "manifest_key": man_key,
+        "manifest_url": man_url,
+        "chunk_size": PLAIN_CHUNK_SIZE_DEFAULT,
+        "chunk_count": chunk_count,
+        "chunk_urls": chunk_urls,
+        "expires_in": config.PRESIGNED_URL_EXPIRES_SECONDS,
+    }
+
+@router.post("/api/upload/complete")
+async def api_upload_complete(
+    request: Request,
+    filename: str = Form(...),
+    size: int = Form(...),
+    folder: str = Form(""),
+    stored_name: str = Form(...),
+    storage_prefix: str = Form(...),
+    manifest_key: str = Form(...),
+    chunk_count: int = Form(...),
+    file_key_hex: str = Form(...),
+    preview_kind: str = Form(""),
+    preview: UploadFile | None = File(None),
+):
+    if "username" not in request.session:
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+
+    username = request.session["username"]
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import PLAIN_CHUNK_SIZE_DEFAULT, chunked_layout_prefix, manifest_b2_key
+    else:
+        from app.services.chunked_storage import PLAIN_CHUNK_SIZE_DEFAULT, chunked_layout_prefix, manifest_b2_key
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import get_file_extension, get_file_hash
+    else:
+        from app.services.file_ops import get_file_extension, get_file_hash
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.misc import save_e2ee_file_record
+    else:
+        from app.services.misc import save_e2ee_file_record
+
+    folder = (folder or "").strip("/")
+    expected_stored_name = get_file_hash(username, filename) + get_file_extension(filename)
+    expected_prefix = chunked_layout_prefix(username, folder, expected_stored_name) + "/"
+    expected_manifest_key = manifest_b2_key(username, folder, expected_stored_name)
+
+    if stored_name != expected_stored_name:
+        return JSONResponse({"error": "Stored filename mismatch"}, status_code=400)
+    if storage_prefix != expected_prefix or manifest_key != expected_manifest_key:
+        return JSONResponse({"error": "Storage metadata mismatch"}, status_code=400)
+    expected_chunk_count = (size + PLAIN_CHUNK_SIZE_DEFAULT - 1) // PLAIN_CHUNK_SIZE_DEFAULT
+    if chunk_count <= 0 or size <= 0 or chunk_count != expected_chunk_count:
+        return JSONResponse({"error": "Invalid upload metadata"}, status_code=400)
+
+    try:
+        file_key = bytes.fromhex(file_key_hex)
+    except ValueError:
+        return JSONResponse({"error": "Invalid file key"}, status_code=400)
+    if len(file_key) != 32:
+        return JSONResponse({"error": "Invalid file key length"}, status_code=400)
+
+    try:
+        if not getattr(config, 'LOCAL_MODE', False):
+            await run_sync(config.s3_client.head_object, Bucket=config.B2_BUCKET_NAME, Key=manifest_key)
+    except Exception:
+        return JSONResponse({"error": "Uploaded manifest was not found"}, status_code=400)
+
+    prev_ext = None
+    if preview and preview.filename and preview_kind in ("image", "video"):
+        pbytes = await preview.read()
+        if pbytes:
+            prev_ext = await run_sync(save_preview_bytes, stored_name, pbytes, preview_kind)
+
+    await run_sync(
+        save_e2ee_file_record,
+        username=username,
+        stored_name=stored_name,
+        original_name=filename,
+        folder=folder,
+        storage_prefix=storage_prefix,
+        manifest_key=manifest_key,
+        preview_key=None,
+        chunk_count=chunk_count,
+        file_key=file_key,
+        preview_ext=prev_ext,
+        size_bytes_override=size
+    )
+    return {"status": "success", "stored_name": stored_name}

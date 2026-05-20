@@ -37,7 +37,10 @@ def _verify_stored_password(password: str, stored_hash: str) -> tuple[bool, bool
 
 # Load all users from the database
 def _load_users():
-    from app.models.users import list_users
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.users import list_users
+    else:
+        from app.models.users import list_users
     try:
         return list_users()
     except Exception as e:
@@ -46,43 +49,75 @@ def _load_users():
 
 # Get storage usage for a specific user
 def _get_user_storage(username: str):
-    from app.services.storage import get_user_storage_usage
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_user_storage_usage
+    else:
+        from app.services.storage import get_user_storage_usage
     return get_user_storage_usage(username)
 
 # Get overall bucket usage
 def _get_bucket_usage():
-    from app.services.misc import get_bucket_usage
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.misc import get_bucket_usage
+    else:
+        from app.services.misc import get_bucket_usage
     return get_bucket_usage()
 
 # Get egress bandwidth usage
 def _get_egress():
-    from app.services.storage import get_egress_usage
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_egress_usage
+    else:
+        from app.services.storage import get_egress_usage
     return get_egress_usage()
 
 # Get storage usage for all users
 def _get_all_storage(users):
-    from app.services.misc import get_all_users_storage_usage
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.misc import get_all_users_storage_usage
+    else:
+        from app.services.misc import get_all_users_storage_usage
     return get_all_users_storage_usage(users)
 
 # Ensure a user has E2EE keys generated
 def _ensure_e2ee(username: str, password: str):
-    from app.services.crypto import ensure_user_e2ee_keys
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.crypto import ensure_user_e2ee_keys
+    else:
+        from app.services.crypto import ensure_user_e2ee_keys
     ensure_user_e2ee_keys(username, password)
 
 # Derive a master key from a username and password
 def _derive_key(username: str, password: str) -> bytes:
-    from app.services.crypto import derive_key
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.crypto import derive_key
+    else:
+        from app.services.crypto import derive_key
     return derive_key(username, password)
 
 # Add or update a user in the database
 def _upsert_user(username: str, pw_hash: str):
-    from app.models.users import upsert_user
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.users import upsert_user
+    else:
+        from app.models.users import upsert_user
     upsert_user(username, pw_hash)
 
 # Delete a user from the database
 def _delete_user(username: str):
-    from app.models.users import delete_user
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.users import delete_user
+    else:
+        from app.models.users import delete_user
     delete_user(username)
+
+# Remove preview cache files whose source file records no longer exist
+def _cleanup_orphan_preview_cache():
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.cache import cleanup_orphan_preview_cache
+    else:
+        from app.services.cache import cleanup_orphan_preview_cache
+    return cleanup_orphan_preview_cache()
 
 # Display the administrator control panel
 @router.get("/admin/panel", response_class=HTMLResponse)
@@ -211,6 +246,9 @@ async def login_user(
 
 
         await run_sync(_ensure_e2ee, username, password)
+        removed_cache_files = await run_sync(_cleanup_orphan_preview_cache)
+        if removed_cache_files:
+            print(f"Cache cleanup removed {removed_cache_files} orphan preview file(s).")
 
         return RedirectResponse(url="/dashboard", status_code=302)
 

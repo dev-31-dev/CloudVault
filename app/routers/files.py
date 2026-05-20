@@ -27,39 +27,80 @@ _PREVIEW_MISS_TTL = 60
 
 # Retrieve and decrypt a file key with detailed logging
 def _get_file_key_log(username, password, filename, folder, enc_bytes, source, op):
-    from app.services.misc import get_file_key_with_decryption_log
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.misc import get_file_key_with_decryption_log
+    else:
+        from app.services.misc import get_file_key_with_decryption_log
     return get_file_key_with_decryption_log(username, password, filename, folder, enc_bytes, source, op)
 
 # Download a cached preview file from B2 storage
 def _download_cache_b2(cache_file):
-    from app.services.storage import download_cache_from_b2
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import download_cache_from_b2
+    else:
+        from app.services.storage import download_cache_from_b2
     return download_cache_from_b2(cache_file)
 
 # Determine the MIME type of a file
 def _get_mime(name):
-    from app.services.file_ops import get_mime_type
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import get_mime_type
+    else:
+        from app.services.file_ops import get_mime_type
     return get_mime_type(name)
 
 # Helper to delete multiple files for a user
 def _delete_files(username, filenames, folder):
-    from app.services.file_ops import delete_files_helper
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import delete_files_helper
+    else:
+        from app.services.file_ops import delete_files_helper
     return delete_files_helper(username, filenames, folder)
 
 # Helper to move multiple files for a user
 def _move_files(username, filenames, src, tgt):
-    from app.services.file_ops import move_files_helper
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import move_files_helper
+    else:
+        from app.services.file_ops import move_files_helper
     return move_files_helper(username, filenames, src, tgt)
 
 # Delete all file records within a specific folder from the database
 def _delete_folder_db(username, folder_prefix):
-    from app.models.files import delete_files_in_folder
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import delete_files_in_folder
+    else:
+        from app.models.files import delete_files_in_folder
     return delete_files_in_folder(username, folder_prefix)
 
 # Fetch and decrypt the manifest for a chunked file
 def _sync_load_chunked_manifest(username: str, folder: str, stored_name: str, manifest_key: str, key: bytes):
-    from app.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
+    else:
+        from app.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
     enc_m = fetch_encrypted_manifest(username, folder, stored_name, manifest_key)
     return decrypt_manifest(enc_m, key)
+
+# Build browser-direct playback metadata with presigned B2 chunk URLs
+def _build_direct_playback_payload(username: str, folder: str, stored_name: str, manifest: dict):
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import chunk_b2_key
+    else:
+        from app.services.chunked_storage import chunk_b2_key
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_presigned_get_url_for_key
+    else:
+        from app.services.storage import get_presigned_get_url_for_key
+
+    chunks = []
+    for idx in range(int(manifest["chunk_count"])):
+        key = chunk_b2_key(username, folder or "", stored_name, idx)
+        url = get_presigned_get_url_for_key(key, config.PRESIGNED_URL_EXPIRES_SECONDS)
+        if not url:
+            raise RuntimeError("direct_chunk_url_failed")
+        chunks.append({"index": idx, "url": url})
+    return chunks
 
 # Stream a file for inline viewing
 @router.get("/view/{filetype}/{filename}")
@@ -71,8 +112,14 @@ async def view_file(request: Request, filetype: str, filename: str, folder: str 
     username = request.session["username"]
     password = request.session.get("password", "")
 
-    from app.models.files import get_file
-    from app.services.chunked_storage import prepare_chunked_byte_stream
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import get_file
+    else:
+        from app.models.files import get_file
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import prepare_chunked_byte_stream
+    else:
+        from app.services.chunked_storage import prepare_chunked_byte_stream
 
     file_row_meta = await run_sync(get_file, username, filename, folder)
     if file_row_meta is None:
@@ -133,8 +180,14 @@ async def download_file(request: Request, filetype: str, filename: str, folder: 
     username = request.session["username"]
     password = request.session.get("password", "")
 
-    from app.models.files import get_file
-    from app.services.chunked_storage import prepare_chunked_byte_stream
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import get_file
+    else:
+        from app.models.files import get_file
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import prepare_chunked_byte_stream
+    else:
+        from app.services.chunked_storage import prepare_chunked_byte_stream
 
     file_row_meta = await run_sync(get_file, username, filename, folder)
     if file_row_meta is None:
@@ -263,6 +316,24 @@ async def delete_folder(request: Request, foldername: str):
     await run_sync(_delete_folder_db, username, folder_prefix)
     return RedirectResponse(url=f"/dashboard?folder={current_folder}", status_code=302)
 
+# Bounded LRU cache for decrypted preview content to avoid re-decrypting on every request
+import functools
+
+@functools.lru_cache(maxsize=32)
+def _decrypt_preview_cached(file_path: str, mtime: float):
+    """Decrypt a preview file and cache the result. The mtime parameter
+    ensures the cache is invalidated when the file changes on disk."""
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.crypto import decrypt_bytes, derive_key
+    else:
+        from app.services.crypto import decrypt_bytes, derive_key
+    key = derive_key("cache", "vault")
+    with open(file_path, "rb") as fh:
+        enc_bytes = fh.read()
+    decrypted = decrypt_bytes(enc_bytes, key)
+    del enc_bytes
+    return bytes(decrypted)
+
 # Serve a cached and decrypted preview image or video strip
 @router.get("/cache/{filename}")
 async def serve_cached_preview(request: Request, filename: str, ext: str = ""):
@@ -359,7 +430,7 @@ async def api_file_auth(request: Request, filename: str, folder: str = ""):
         return Response('{"error":"Error getting file key"}', status_code=500, media_type="application/json")
 
     file_row = dict(file_row)
-    if not file_row.get("manifest_key") or not config.B2_KEY_ID:
+    if not file_row.get("manifest_key") or not (getattr(config, 'LOCAL_MODE', False) or config.B2_KEY_ID):
         return Response('{"error":"File not in cloud storage"}', status_code=404, media_type="application/json")
 
     mime = await run_sync(_get_mime, file_row["original_name"])

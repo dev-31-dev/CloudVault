@@ -20,6 +20,12 @@ _b2_session: Optional[aioboto3.Session] = None
 # Initialize the Supabase client
 def init_supabase() -> Optional[Client]:
     global _supabase_client
+    if getattr(config, "LOCAL_MODE", False):
+        from app.offline.database import init_offline_db
+        init_offline_db()
+        print("OK  Local offline database initialised.")
+        return None
+
     if (
         config.SUPABASE_URL
         and config.SUPABASE_KEY
@@ -39,6 +45,9 @@ def get_supabase() -> Optional[Client]:
 # Initialize the B2 session
 def init_b2_session() -> Optional[aioboto3.Session]:
     global _b2_session
+    if getattr(config, "LOCAL_MODE", False):
+        return None
+
     if (
         config.B2_ENDPOINT
         and config.B2_KEY_ID
@@ -74,6 +83,10 @@ def _patch_config_globals():
     from botocore.config import Config as _Config
 
     _cfg.supabase = _supabase_client  
+
+    if getattr(config, "LOCAL_MODE", False):
+        _cfg.s3_client = None
+        return
 
     if (
         config.B2_ENDPOINT

@@ -20,71 +20,113 @@ router = APIRouter()
 
 # Get details of a share link using its token
 def _get_share(token):
-    from app.models.shares import get_share_link
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import get_share_link
+    else:
+        from app.models.shares import get_share_link
     return get_share_link(token)
 
 # Get metadata for a specific file
 def _get_file(username, stored_name, folder):
-    from app.models.files import get_file
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.files import get_file
+    else:
+        from app.models.files import get_file
     return get_file(username, stored_name, folder)
 
 # Retrieve the encryption key for a file for a specific user
 def _get_file_key_for_user(username, password, filename, folder):
-    from app.services.misc import get_file_key_for_current_user
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.misc import get_file_key_for_current_user
+    else:
+        from app.services.misc import get_file_key_for_current_user
     return get_file_key_for_current_user(username, password, filename, folder)
 
 # Decrypt a file key that was shared via a link
 def _decrypt_share_key(enc_key, token, secret):
-    from app.services.crypto import decrypt_file_key_for_share
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.crypto import decrypt_file_key_for_share
+    else:
+        from app.services.crypto import decrypt_file_key_for_share
     return decrypt_file_key_for_share(enc_key, token, secret)
 
 # Encrypt a file key for a new share link
 def _encrypt_key_for_share(file_key, token, secret):
-    from app.services.crypto import encrypt_file_key_for_share
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.crypto import encrypt_file_key_for_share
+    else:
+        from app.services.crypto import encrypt_file_key_for_share
     return encrypt_file_key_for_share(file_key, token, secret)
 
 # Save a new share link record in the database
 def _create_share(username, filename, folder, token, secret, enc_key, expires_at, max_visits):
-    from app.models.shares import create_share_link
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import create_share_link
+    else:
+        from app.models.shares import create_share_link
     return create_share_link(username, filename, folder, token, secret, enc_key, expires_at, max_visits)
 
 # Revoke an active share link
 def _revoke_share(token, username):
-    from app.models.shares import revoke_share_link
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import revoke_share_link
+    else:
+        from app.models.shares import revoke_share_link
     return revoke_share_link(token, username)
 
 # Increment usage counters for a share link
 def _increment_counter(token, counter):
-    from app.models.shares import increment_share_counter
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import increment_share_counter
+    else:
+        from app.models.shares import increment_share_counter
     return increment_share_counter(token, counter)
 
 # Get the MIME type for a file
 def _get_mime(name):
-    from app.services.file_ops import get_mime_type
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import get_mime_type
+    else:
+        from app.services.file_ops import get_mime_type
     return get_mime_type(name)
 
 # Parse a human-readable expiry string into a timestamp
 def _parse_expiry(value, tz_offset):
-    from app.services.file_ops import parse_share_expiry
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import parse_share_expiry
+    else:
+        from app.services.file_ops import parse_share_expiry
     return parse_share_expiry(value, tz_offset)
 
 # Check if a share link has expired
 def _share_expired(expires_at):
-    from app.services.file_ops import share_is_expired
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import share_is_expired
+    else:
+        from app.services.file_ops import share_is_expired
     return share_is_expired(expires_at)
 
 # Parse an optional string as a positive integer
 def _parse_int(value):
-    from app.services.file_ops import parse_optional_positive_int
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.file_ops import parse_optional_positive_int
+    else:
+        from app.services.file_ops import parse_optional_positive_int
     return parse_optional_positive_int(value)
 
 # List all share links created by a user
 def _list_shares(username):
-    from app.models.shares import list_share_links
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.models.shares import list_share_links
+    else:
+        from app.models.shares import list_share_links
     return list_share_links(username)
 
 # Internal helper to validate a share token and secret
 async def _validate_share(token: str, secret: str, counter: str):
+    if getattr(config, 'LOCAL_MODE', False):
+        return None, None, "Sharing is disabled in LOCAL_MODE", 403
+
     share = await run_sync(_get_share, token)
     if not share or share.get("revoked"):
         return None, None, "Share link not found or revoked", 404
@@ -129,6 +171,10 @@ async def create_file_share(
     redir = require_login(request)
     if redir:
         return redir
+
+    if getattr(config, 'LOCAL_MODE', False):
+        flash(request, "Sharing is disabled in offline mode.")
+        return RedirectResponse(url=f"/dashboard?folder={folder}", status_code=302)
 
     username = request.session["username"]
     password = request.session.get("password", "")
@@ -181,9 +227,32 @@ async def revoke_file_share(request: Request, token: str):
 
 # Load and decrypt the manifest for a chunked file share
 def _sync_chunked_manifest(owner_username: str, folder: str, stored_name: str, manifest_key: str, file_key: bytes):
-    from app.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
+    else:
+        from app.services.chunked_storage import decrypt_manifest, fetch_encrypted_manifest
     enc_m = fetch_encrypted_manifest(owner_username, folder, stored_name, manifest_key)
     return decrypt_manifest(enc_m, file_key)
+
+# Build browser-direct playback metadata with presigned B2 chunk URLs
+def _build_direct_playback_payload(owner_username: str, folder: str, stored_name: str, manifest: dict):
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import chunk_b2_key
+    else:
+        from app.services.chunked_storage import chunk_b2_key
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.storage import get_presigned_get_url_for_key
+    else:
+        from app.services.storage import get_presigned_get_url_for_key
+
+    chunks = []
+    for idx in range(int(manifest["chunk_count"])):
+        key = chunk_b2_key(owner_username, folder or "", stored_name, idx)
+        url = get_presigned_get_url_for_key(key, config.PRESIGNED_URL_EXPIRES_SECONDS)
+        if not url:
+            raise RuntimeError("direct_chunk_url_failed")
+        chunks.append({"index": idx, "url": url})
+    return chunks
 
 # Stream a shared file for public playback or viewing
 @router.get("/share/{token}/stream", name="share_stream_media")
@@ -195,7 +264,10 @@ async def shared_media_stream(request: Request, token: str, key: str = ""):
     file_row, file_key = payload
     file_row = dict(file_row)
 
-    from app.services.chunked_storage import prepare_chunked_byte_stream
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import prepare_chunked_byte_stream
+    else:
+        from app.services.chunked_storage import prepare_chunked_byte_stream
 
     mime = await run_sync(_get_mime, file_row["original_name"])
     range_header = request.headers.get("Range")
@@ -309,7 +381,10 @@ async def shared_file_download(request: Request, token: str, key: str = ""):
     file_row = dict(file_row)
     original_name = file_row["original_name"]
 
-    from app.services.chunked_storage import prepare_chunked_byte_stream
+    if getattr(config, 'LOCAL_MODE', False):
+        from app.offline.services.chunked_storage import prepare_chunked_byte_stream
+    else:
+        from app.services.chunked_storage import prepare_chunked_byte_stream
 
     if not file_row.get("manifest_key"):
         return Response("File not found or missing metadata", status_code=404)

@@ -1,137 +1,157 @@
 # CloudVault
 
-A high-performance, async-first cloud file vault with End-to-End Encryption (E2EE) properties.
+CloudVault is an encrypted file vault built with FastAPI. It supports two intentionally separated modes:
+
+- **Local/offline mode** (`LOCAL_MODE=true`): metadata lives in SQLite and encrypted chunks/previews live on local disk under `DATA_DIR`.
+- **Online/cloud mode** (`LOCAL_MODE=false`): metadata uses Supabase and encrypted chunks/previews use Backblaze B2.
+
+The `LOCAL_MODE` flag is treated as the boundary between these modes. Offline models, services, storage routes, and dashboard templates live under separate offline paths so local work does not accidentally depend on cloud services.
 
 ## Features
 
-- **FastAPI Backend**: Fully asynchronous core built on ASGI, enabling maximum I/O throughput.
-- **User Registration & Login**: Secure authentication with local sessions via `Starlette.SessionMiddleware`.
-- **AES-GCM Encryption**: All files are encrypted at rest with random per-file keys.
-- **Supabase-First Architecture**: High-speed metadata management; no local SQLite dependencies.
-- **E2EE Key Wrapping**: File keys are wrapped with RSA-2048 public keys. Private keys are Scrypt-protected.
-- **Async Metadata Caching**: Instant dashboard loading by fetching metadata (Supabase, B2 cache) concurrently via `asyncio.gather`.
-- **Public Share Links**: Secure sharing with link secrets, expiry, visit limits, and revocation.
-- **Non-blocking I/O**: Local disk reads use `aiofiles`, while slow Backblaze B2 uploads use FastAPI `BackgroundTasks`.
-- **Cloud-Native**: Fully integrated with Supabase (Database) and Backblaze B2 (Storage) using `aioboto3`.
+- FastAPI backend with Starlette sessions.
+- User registration/login with bcrypt password hashes.
+- Per-user RSA keypairs for wrapping file keys.
+- AES-GCM encrypted chunk storage with encrypted `manifest.e` metadata.
+- Browser-side chunk encryption for direct uploads.
+- Server range streaming for viewing/downloading encrypted files.
+- Client-generated encrypted previews for image/video uploads.
+- Local-mode SQLite database and local encrypted chunk storage.
+- Online-mode Supabase metadata and Backblaze B2 object storage.
+- Public share links in online mode only. Sharing is disabled and hidden in local mode.
+- Offline dashboard template override in `templates/offline/`.
 
-## 📖 Project Documentation
-
-For a deeper dive into how CloudVault works, please refer to the following documents:
-
-*   [**ARCHITECTURE.md**](./ARCHITECTURE.md): High-level system design, encryption lifecycle, and storage strategy.
-*   [**DEVELOPER_WALKTHROUGH.md**](./DEVELOPER_WALKTHROUGH.md): A narrative guide for developers on logic flows (Auth, Uploads, Sharing).
-
-## 📁 Project Structure
+## Project Structure
 
 ```text
 app/
-├── core/           # Shared utilities (Async executors, security guards, templates)
-├── models/         # Database wrappers for Supabase (Files, Shares, Users)
-├── routers/        # FastAPI endpoint controllers (Auth, Dashboard, Files, Shares)
-├── services/       # Core business logic (Crypto, Chunked Storage, Previews)
-├── static/         # Frontend assets (CSS, JS)
-└── templates/      # Jinja2 HTML templates
-config.py           # Application configuration and environment loading
-run.py              # Entry point for the ASGI server
+  core/              shared dependencies, security, template selection
+  models/            online Supabase models
+  services/          online Supabase/B2 services
+  routers/           shared HTTP routes with LOCAL_MODE backend selection
+  offline/
+    database.py      SQLite database setup
+    models/          offline SQLite models
+    services/        offline local-disk services
+    routers/         offline-only local storage endpoints
+templates/
+  dashboard.html     online/default dashboard
+  offline/           local-mode template overrides
+static/              static frontend assets
+config.py            environment settings
+run.py               ASGI entrypoint
 ```
 
-## 🛠️ Tech Stack
+## Environment
 
-- **Backend**: Python 3.11, FastAPI, Uvicorn (ASGI)
-- **Database**: Supabase (PostgreSQL)
-- **Cloud Storage**: Backblaze B2 (via `aioboto3`)
-- **Cryptography**: PyCryptodome (RSA, AES-GCM, Scrypt)
+Copy `.env.example` to `.env` and change secrets before hosting.
 
-## Supabase Setup
+Important variables:
 
-Run this SQL in your Supabase SQL Editor to create the necessary schema:
+- `LOCAL_MODE`: `true` for offline/local disk mode, `false` for Supabase/B2 mode.
+- `SECRET_KEY`: Starlette session signing secret. Use a long random value.
+- `ADMIN_USER`, `ADMIN_PASSWORD`: admin login.
+- `DATA_DIR`: local encrypted data/cache directory. Docker defaults to `/app/Local_Server`.
+- `USER_STORAGE_LIMIT_BYTES`, `TOTAL_STORAGE_LIMIT_BYTES`: quota controls.
+- `UPLOAD_CHUNK_SIZE_BYTES`: plaintext chunk size. Default `4194304`.
+- `PRESIGNED_URL_EXPIRES_SECONDS`: signed local/B2 URL lifetime.
+- `BROWSER_UPLOAD_CONCURRENCY`, `BROWSER_PLAYBACK_CONCURRENCY`: browser worker limits.
 
-```sql
--- 1. Users
-create table if not exists public.users (
-  id bigint generated by default as identity primary key,
-  username text not null unique,
-  password_hash text not null,
-  role text not null default 'user',
-  public_key text,
-  encrypted_private_key text,
-  private_key_salt text,
-  created_at timestamp with time zone not null default now(),
-  updated_at timestamp with time zone not null default now()
-);
+Online-only variables:
 
--- 2. Files (Optimized for Metadata Caching)
-create table if not exists public.files (
-  id bigint generated by default as identity primary key,
-  owner_username text not null,
-  stored_name text not null,
-  original_name text not null,
-  folder text not null default '',
-  size_bytes bigint not null default 0,
-  mime_type text,
-  encrypted_path text,
-  b2_key text,
-  preview_ext text, -- Stores the thumbnail suffix (e.g. _thumb.jpg.e)
-  encryption_version integer not null default 2,
-  created_at timestamp with time zone not null default now(),
-  updated_at timestamp with time zone not null default now(),
-  unique (owner_username, folder, stored_name)
-);
+- `SUPABASE_URL`
+- `SUPABASE_KEY`
+- `B2_ENDPOINT`
+- `B2_KEY_ID`
+- `B2_APPLICATION_KEY`
+- `B2_BUCKET_NAME`
+- `B2_REGION`
 
--- 3. File Keys
-create table if not exists public.file_keys_sync (
-  owner_username text not null,
-  stored_name text not null,
-  folder text not null default '',
-  username text not null,
-  encrypted_file_key text not null,
-  access_role text not null default 'owner',
-  primary key (owner_username, folder, stored_name, username)
-);
+## Local Mode
 
--- 4. Share Links
-create table if not exists public.share_links_sync (
-  owner_username text not null,
-  stored_name text not null,
-  folder text not null default '',
-  token text primary key,
-  url_secret text,
-  encrypted_share_key text,
-  expires_at text,
-  max_views integer,
-  view_count integer not null default 0,
-  max_downloads integer,
-  download_count integer not null default 0,
-  revoked integer not null default 0
-);
+Local mode needs no Supabase or Backblaze credentials:
 
--- Indexes
-create index if not exists files_owner_folder_idx on public.files (owner_username, folder);
-create index if not exists file_keys_sync_owner_file_idx on public.file_keys_sync (owner_username, folder, stored_name);
+```env
+LOCAL_MODE=true
+DATA_DIR=/app/Local_Server
 ```
 
-## Environment Variables
+In local mode:
 
-- `SECRET_KEY`: Starlette session secret.
-- `SUPABASE_URL`: Your Supabase Project URL.
-- `SUPABASE_KEY`: Your Supabase Service Role Key.
-- `B2_ENDPOINT`: Backblaze S3-compatible endpoint.
-- `B2_KEY_ID`: Backblaze Key ID.
-- `B2_APPLICATION_KEY`: Backblaze Application Key.
-- `B2_BUCKET_NAME`: Backblaze Bucket Name.
-- `ADMIN_USER`: Admin username.
-- `ADMIN_PASSWORD`: Admin password.
-- `USER_STORAGE_LIMIT_BYTES`: Limit per user (bytes).
-- `TOTAL_STORAGE_LIMIT_BYTES`: Total system limit (bytes).
+- SQLite database: `${DATA_DIR}/cloudvault_offline.db`
+- encrypted chunks: `${DATA_DIR}/users/{username}/encrypted/...`
+- encrypted previews: `${DATA_DIR}/cache/...`
+- local upload/playback URLs are served by `app/offline/routers/storage.py`
+- share routes are disabled and share UI is removed from the offline dashboard
 
-## Run with Docker (Recommended)
+## Online Mode
+
+Set `LOCAL_MODE=false` and provide Supabase plus Backblaze B2 credentials. Run `supabase_schema.sql` in Supabase before first use.
+
+Browser uploads use this flow:
+
+```text
+Browser encrypts chunks -> B2 presigned PUT URLs
+Browser uploads encrypted manifest -> B2
+Browser finalizes metadata -> FastAPI -> Supabase
+```
+
+## Docker
+
+Recommended local/offline run:
 
 ```bash
-docker-compose up -d --build
+cp .env.example .env
+docker compose up -d --build
 ```
-Open `http://localhost:8000` to access the vault.
 
-## Run Locally (Development)
+Open `http://localhost:8000`.
+
+Persistent data is stored in `./local_data` on the host via the compose volume.
+
+## Hosting From a Kali/Linux Laptop
+
+For a home laptop, keep Docker in local mode and put Tailscale in front of it. Tailscale is best when only your own devices need access.
+
+Install basics and Docker:
+
+```bash
+sudo apt update
+sudo apt install -y git curl ca-certificates gnupg openssl docker.io
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER
+```
+
+If Kali does not provide Docker packages, install Docker from Docker's official Debian repository, then reboot and verify:
+
+```bash
+docker --version
+docker compose version
+```
+
+Install Tailscale:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+tailscale ip -4
+```
+
+Create `.env`, set `LOCAL_MODE=true`, a strong `SECRET_KEY`, and a strong `ADMIN_PASSWORD`, then start:
+
+```bash
+docker compose up -d --build
+```
+
+Access from your own Tailscale devices:
+
+```text
+http://<tailscale-ip>:8000
+```
+
+Do not port-forward your router for this app. Use Tailscale so only your devices can reach it.
+
+## Development
 
 ```bash
 python -m venv .venv
@@ -139,4 +159,18 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python run.py
 ```
-Open `http://localhost:8000` to access the vault.
+
+On Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python run.py
+```
+
+## Security Notes
+
+- Never commit `.env`; `.gitignore` excludes it.
+- Change `SECRET_KEY` and `ADMIN_PASSWORD` before exposing the app.
+- Prefer Tailscale for private-device access instead of raw router port forwarding.
+- Keep `LOCAL_MODE=true` for a self-hosted home laptop deployment unless you intentionally want Supabase/B2 cloud mode.

@@ -14,6 +14,7 @@ ADMIN_USER: str = os.environ.get("ADMIN_USER", "admin")
 ADMIN_PASSWORD: str = os.environ.get("ADMIN_PASSWORD", "change-me")
 
 SECRET_KEY: str = os.environ.get("SECRET_KEY", "dev-only-change-me")
+LOCAL_MODE: bool = os.environ.get("LOCAL_MODE", "false").lower() == "true"
 
 def _parse_size(name: str, default: int) -> int:
     raw = os.environ.get(name)
@@ -27,6 +28,12 @@ def _parse_size(name: str, default: int) -> int:
 
 USER_STORAGE_LIMIT_BYTES: int  = _parse_size("USER_STORAGE_LIMIT_BYTES",  1 * 1024 ** 3)   
 TOTAL_STORAGE_LIMIT_BYTES: int = _parse_size("TOTAL_STORAGE_LIMIT_BYTES", 10 * 1024 ** 3)  
+
+# Upload/playback tuning knobs. Override these in .env when needed.
+UPLOAD_CHUNK_SIZE_BYTES: int = _parse_size("UPLOAD_CHUNK_SIZE_BYTES", 4 * 1024 * 1024)
+PRESIGNED_URL_EXPIRES_SECONDS: int = _parse_size("PRESIGNED_URL_EXPIRES_SECONDS", 3600)
+BROWSER_UPLOAD_CONCURRENCY: int = _parse_size("BROWSER_UPLOAD_CONCURRENCY", 4)
+BROWSER_PLAYBACK_CONCURRENCY: int = _parse_size("BROWSER_PLAYBACK_CONCURRENCY", 4)
 
 APP_DIR: str = os.path.dirname(os.path.abspath(__file__))
 
@@ -50,6 +57,7 @@ B2_ENDPOINT: str         = os.environ.get("B2_ENDPOINT", "")
 B2_KEY_ID: str           = os.environ.get("B2_KEY_ID", "")
 B2_APPLICATION_KEY: str  = os.environ.get("B2_APPLICATION_KEY", "")
 B2_BUCKET_NAME: str      = os.environ.get("B2_BUCKET_NAME", "")
+B2_REGION: str           = os.environ.get("B2_REGION", "us-east-1")
 s3_client = None
 
 users_dir   = USERS_DIR

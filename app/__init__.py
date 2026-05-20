@@ -62,5 +62,9 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.router)
     app.include_router(files.router)
     app.include_router(shares.router)
+    if config.LOCAL_MODE:
+        from app.offline.routers import storage as offline_storage
+
+        app.include_router(offline_storage.router)
 
     return app

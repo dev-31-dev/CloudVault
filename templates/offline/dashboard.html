@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudVault</title>
+    <script>
+        function visibleSections() {
+            return Array.from(document.querySelectorAll('.cloud-section')).filter(section => !section.hidden);
+        }
+
+        function applySearch() {
+            const query = document.getElementById('searchBox').value.toLowerCase().trim();
+            let visibleCount = 0;
+            visibleSections().forEach((section) => {
+                let sectionCount = 0;
+                section.querySelectorAll('.cloud-tile').forEach((tile) => {
+                    const fileName = (tile.dataset.name || '').toLowerCase();
+                    const extension = (tile.dataset.extension || '').toLowerCase();
+                    const match = !query || fileName.includes(query) || extension.includes(query);
+                    tile.style.display = match ? '' : 'none';
+                    if (match) {
+                        sectionCount += 1;
+                    }
+                });
+                const row = section.querySelector('.tile-row');
+                if (row) {
+                    row.style.display = sectionCount ? '' : 'none';
+                }
+                visibleCount += sectionCount;
+            });
+            document.getElementById('empty-search').hidden = visibleCount !== 0 || !query;
+        }
+
+        function setCategory(category) {
+            const cloudCategories = ['folders', 'documents', 'images', 'videos', 'audio'];
+            const sidebarMap = {
+                all: 'My Files'
+            };
+            document.querySelectorAll('#sidebar-menu li').forEach((item) => {
+                item.classList.toggle('active', item.dataset.category === category);
+            });
+            document.querySelectorAll('#main-top-buttons button').forEach((button) => {
+                button.classList.toggle('active-filter', button.dataset.category === category);
+            });
+            document.querySelectorAll('.cloud-section').forEach((section) => {
+                if (category === 'all') {
+                    section.hidden = !cloudCategories.includes(section.dataset.category);
+                } else {
+                    section.hidden = section.dataset.category !== category;
+                }
+            });
+            document.getElementById('main-top-buttons').hidden = false;
+            document.getElementById('cloud-controls').hidden = false;
+            const titleMap = {
+                all: "{{ current_folder.split('/')[-1] if current_folder else 'My Files' }}",
+                folders: "Folders",
+                documents: "Documents",
+                images: "Images",
+                videos: "Videos",
+                audio: "Audio"
+            };
+            document.getElementById('current-title').textContent = titleMap[category] || titleMap.all;
+            document.getElementById('searchBox').value = '';
+            clearSelection();
+            applySearch();
+        }
+
+        function viewAll(category) {
+            setCategory(category);
+        }
+
+        function createFolderInCurrentDirectory() {
+            const folderName = prompt('New folder name');
+            if (!folderName || !folderName.trim()) {
+                return;
+            }
+            document.getElementById('folderNameInput').value = folderName.trim();
+            document.getElementById('createFolderForm').submit();
+        }
+
+        function uploadFilesInCurrentDirectory() {
+            document.getElementById('cloudUploadInput').click();
+        }
+
+        const DIRECT_UPLOAD_CONCURRENCY = {{ browser_upload_concurrency | default(4) }};
+
+        /*
+           Upload with client-side preview generation.
+           Preview work starts immediately and runs alongside direct chunk upload.
+        */
+        function submitUploadWhenSelected(input) {
+            if (!input.files || !input.files.length) return;
+
+            const form = document.getElementById('cloudUploadForm');
+            const files = Array.from(input.files);
+            const imageTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp'];
+            const videoTypes = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo'];
+
+            const previewPromises = files.map((file) => {
+                if (imageTypes.includes(file.type)) {
+                    return createImagePreview(file);
+                }
+
+                if (videoTypes.includes(file.type)) {
+                    return createVideoPreview(file);
+                }
+
+                return Promise.resolve(null);
+            });
+
+            doAjaxUpload(form, previewPromises);
+        }
+
+        function createImagePreview(file) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                const url = URL.createObjectURL(file);
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const MAX = 320;
+                    const scale = Math.min(MAX / img.width, MAX / img.height, 1);
+                    canvas.width = Math.round(img.width * scale);
+                    canvas.height = Math.round(img.height * scale);
+                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                    URL.revokeObjectURL(url);
+                    canvas.toBlob(blob => resolve(blob ? { blob, kind: 'image' } : null), 'image/jpeg', 0.75);
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    resolve(null);
+                };
+                img.src = url;
+            });
+        }
+
+        function createVideoPreview(file) {
+            return new Promise((resolve) => {
+                const video = document.createElement('video');
+                video.preload = 'metadata';
+                video.muted = true;
+                const url = URL.createObjectURL(file);
+
+                const frames = 9;
+                let currentFrame = 0;
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                const frameWidth = 320;
+                let frameHeight = 180;
+
+                video.onloadeddata = () => {
+                    frameHeight = Math.round(video.videoHeight * (frameWidth / video.videoWidth)) || 180;
+                    canvas.width = frameWidth * frames;
+                    canvas.height = frameHeight;
+                    video.currentTime = 0.001;
+                };
+                video.onseeked = () => {
+                    ctx.drawImage(video, currentFrame * frameWidth, 0, frameWidth, frameHeight);
+                    currentFrame++;
+                    if (currentFrame < frames) {
+                        let dur = video.duration;
+                        if (!dur || !isFinite(dur) || isNaN(dur)) dur = 10;
+                        video.currentTime = Math.min((dur / frames) * currentFrame, dur - 0.1);
+                    } else {
+                        URL.revokeObjectURL(url);
+                        canvas.toBlob(blob => resolve(blob ? { blob, kind: 'video' } : null), 'image/jpeg', 0.70);
+                    }
+                };
+                video.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    resolve(null);
+                };
+                video.src = url;
+            });
+        }
+
+        function bytesToHex(bytes) {
+            return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+
+        async function encryptBytesForStorage(bytes, key) {
+            const nonce = window.crypto.getRandomValues(new Uint8Array(16));
+            const encrypted = await window.crypto.subtle.encrypt(
+                { name: "AES-GCM", iv: nonce, tagLength: 128 },
+                key,
+                bytes
+            );
+            return new Blob([nonce, encrypted], { type: 'application/octet-stream' });
+        }
+
+        function uploadBlobWithProgress(url, blob, onProgress) {
+            return new Promise((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                xhr.open('PUT', url);
+                xhr.upload.onprogress = (event) => {
+                    if (event.lengthComputable && onProgress) {
+                        onProgress(event.loaded / event.total);
+                    }
+                };
+                xhr.onload = () => {
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        resolve();
+                    } else {
+                        reject(new Error(`Local upload failed with status ${xhr.status}`));
+                    }
+                };
+                xhr.onerror = () => reject(new Error('Local upload failed'));
+                xhr.send(blob);
+            });
+        }
+
+        async function doAjaxUpload(form, previewPromises = []) {
+            const fileInput = document.getElementById('cloudUploadInput');
+            const files = Array.from(fileInput.files);
+            const currentFolder = new URLSearchParams(window.location.search).get('folder') || '';
+
+            const container = document.getElementById('upload-progress-container');
+            const bar = document.getElementById('upload-progress-bar');
+            const text = document.getElementById('upload-progress-text');
+            const dismissBtn = document.getElementById('upload-progress-dismiss');
+
+            container.style.display = 'flex';
+            dismissBtn.style.display = 'none';
+
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                try {
+                    text.textContent = `Preparing ${file.name}...`;
+                    bar.style.width = '0%';
+
+                    const initRes = await fetch(
+                        `/api/upload/init?filename=${encodeURIComponent(file.name)}&size=${file.size}&folder=${encodeURIComponent(currentFolder)}`
+                    );
+                    const uploadPlan = await initRes.json();
+                    if (!initRes.ok) {
+                        throw new Error(uploadPlan.error || 'Failed to initialize upload');
+                    }
+
+                    const rawKey = window.crypto.getRandomValues(new Uint8Array(32));
+                    const key = await window.crypto.subtle.importKey(
+                        "raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]
+                    );
+
+                    const chunkProgress = new Array(uploadPlan.chunk_count).fill(0);
+                    const updateProgress = () => {
+                        const uploaded = chunkProgress.reduce((sum, bytes) => sum + bytes, 0);
+                        const pct = Math.min((uploaded / file.size) * 95, 95);
+                        bar.style.width = `${pct.toFixed(1)}%`;
+                    };
+                    let nextChunkIndex = 0;
+
+                    const uploadChunk = async (chunkIndex) => {
+                        const start = chunkIndex * uploadPlan.chunk_size;
+                        const end = Math.min(start + uploadPlan.chunk_size, file.size);
+                        const plainChunk = await file.slice(start, end).arrayBuffer();
+                        const encryptedChunk = await encryptBytesForStorage(plainChunk, key);
+                        const chunkPlan = uploadPlan.chunk_urls[chunkIndex];
+
+                        text.textContent = `Uploading ${file.name} (${chunkIndex + 1}/${uploadPlan.chunk_count})...`;
+                        await uploadBlobWithProgress(chunkPlan.url, encryptedChunk, (fraction) => {
+                            const currentPlain = end - start;
+                            chunkProgress[chunkIndex] = currentPlain * fraction;
+                            updateProgress();
+                        });
+                        chunkProgress[chunkIndex] = end - start;
+                        updateProgress();
+                    };
+
+                    const uploadWorker = async () => {
+                        while (nextChunkIndex < uploadPlan.chunk_count) {
+                            const chunkIndex = nextChunkIndex;
+                            nextChunkIndex++;
+                            await uploadChunk(chunkIndex);
+                        }
+                    };
+
+                    const workerCount = Math.min(DIRECT_UPLOAD_CONCURRENCY, uploadPlan.chunk_count);
+                    await Promise.all(Array.from({ length: workerCount }, uploadWorker));
+
+                    let previewData = null;
+                    if (previewPromises[i]) {
+                        text.textContent = `Preparing preview for ${file.name}...`;
+                        previewData = await previewPromises[i];
+                    }
+
+                    text.textContent = `Finalizing encrypted manifest for ${file.name}...`;
+                    const manifest = {
+                        chunk_count: uploadPlan.chunk_count,
+                        plain_chunk_size: uploadPlan.chunk_size,
+                        plaintext_size: file.size,
+                        scheme: "chunked_aes_gcm_v1",
+                        v: 1
+                    };
+                    const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
+                    const encryptedManifest = await encryptBytesForStorage(manifestBytes, key);
+                    await uploadBlobWithProgress(uploadPlan.manifest_url, encryptedManifest, () => {
+                        bar.style.width = '98%';
+                    });
+
+                    const formData = new FormData();
+
+                    formData.append('filename', file.name);
+                    formData.append('size', file.size);
+                    formData.append('folder', currentFolder);
+                    formData.append('stored_name', uploadPlan.stored_name);
+                    formData.append('storage_prefix', uploadPlan.storage_prefix);
+                    formData.append('manifest_key', uploadPlan.manifest_key);
+                    formData.append('chunk_count', uploadPlan.chunk_count);
+                    formData.append('file_key_hex', bytesToHex(rawKey));
+                    if (previewData && previewData.blob && previewData.kind) {
+                        formData.append('preview', new File([previewData.blob], `preview_${i}.jpg`, { type: 'image/jpeg' }));
+                        formData.append('preview_kind', previewData.kind);
+                    }
+
+                    const completeRes = await fetch('/api/upload/complete', {
+                        method: 'POST',
+                        body: formData
+                    });
+                    const completePayload = await completeRes.json();
+                    if (!completeRes.ok) {
+                        throw new Error(completePayload.error || 'Failed to finalize upload');
+                    }
+                    bar.style.width = '100%';
+
+                } catch (err) {
+                    console.error(err);
+                    text.textContent = `Error with ${file.name}. Check Console.`;
+                    dismissBtn.style.display = 'block';
+                    return;
+                }
+            }
+
+            text.textContent = 'All secure uploads completed!';
+            bar.style.width = '100%';
+            setTimeout(() => window.location.reload(), 1000);
+        }
+
+
+
+
+        function dismissUploadProgress() {
+            document.getElementById('upload-progress-container').style.display = 'none';
+            window.location.reload();
+        }
+
+        function toggleTileMenu(button, clickEvent) {
+            clickEvent.stopPropagation();
+            const menu = button.closest('.tile-footer').querySelector('.tile-actions');
+            document.querySelectorAll('.tile-actions').forEach((item) => {
+                if (item !== menu) {
+                    item.hidden = true;
+                }
+            });
+            menu.hidden = !menu.hidden;
+        }
+
+        function renameCloudFile(button) {
+            const form = button.closest('form');
+            const currentName = form.dataset.currentName;
+            const newName = prompt('Rename file', currentName);
+            if (!newName || !newName.trim()) {
+                return false;
+            }
+            form.querySelector('input[name="new_name"]').value = newName.trim();
+            return true;
+        }
+
+        /* Selection helpers */
+        function selectedFiles() {
+            return Array.from(document.querySelectorAll('.file-select:checked')).filter((input) => {
+                const section = input.closest('.cloud-section');
+                const tile = input.closest('.cloud-tile');
+                return section && !section.hidden && tile && tile.style.display !== 'none';
+            });
+        }
+
+        function clearSelection() {
+            document.querySelectorAll('.file-select').forEach(cb => cb.checked = false);
+            updateSelectionBar();
+        }
+
+        function updateSelectionBar() {
+            const count = selectedFiles().length;
+            const bar = document.getElementById('selection-bar');
+            const countEl = document.getElementById('selection-count');
+            bar.hidden = count === 0;
+            countEl.textContent = count + ' selected';
+        }
+
+        function submitSelected(action) {
+            const selected = selectedFiles();
+            if (!selected.length) { alert('Select at least one item.'); return; }
+            const form = document.getElementById('bulkActionForm');
+            form.action = action;
+            form.innerHTML = `<input type="hidden" name="current_folder" value="{{ current_folder }}">`;
+            selected.forEach((input) => {
+                if (input.dataset.isFolder === "1") {
+                    const field = document.createElement('input');
+                    field.type = 'hidden';
+                    field.name = 'selected_dirs';
+                    field.value = input.value;
+                    form.appendChild(field);
+                } else {
+                    const field = document.createElement('input');
+                    field.type = 'hidden';
+                    field.name = 'selected_files';
+                    field.value = input.value;
+                    form.appendChild(field);
+                    const folder = document.createElement('input');
+                    folder.type = 'hidden';
+                    folder.name = 'selected_folders';
+                    folder.value = input.dataset.folder || '';
+                    form.appendChild(folder);
+                }
+            });
+            form.submit();
+        }
+
+        /* Download a single file by navigating to the download URL */
+        function downloadFile(filename, folder) {
+            const url = `/download/file/${encodeURIComponent(filename)}?folder=${encodeURIComponent(folder || '')}`;
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = '';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }
+
+        /* Download all currently selected files one by one */
+        function downloadSelected() {
+            const selected = selectedFiles();
+            const fileInputs = selected.filter(i => i.dataset.isFolder !== "1");
+            if (!fileInputs.length) { alert('Select at least one file to download.'); return; }
+            if (selected.length !== fileInputs.length) { alert('Folders cannot be downloaded directly.'); }
+            fileInputs.forEach((input, i) => {
+                setTimeout(() => downloadFile(input.value, input.dataset.folder), i * 600);
+            });
+        }
+
+        function moveSelected() {
+            const selected = selectedFiles();
+            const fileInputs = selected.filter(i => i.dataset.isFolder !== "1");
+            if (!fileInputs.length) { alert('Select at least one file to move.'); return; }
+            if (selected.length !== fileInputs.length) { alert('Folders cannot be moved currently.'); return; }
+            const target = prompt('Move selected files to folder (leave blank for root)');
+            if (target === null) return;
+
+            const form = document.getElementById('bulkActionForm');
+            form.action = "{{ url_for('cloud_files_bulk_move') }}";
+            form.innerHTML = `<input type="hidden" name="current_folder" value="{{ current_folder }}"><input type="hidden" name="target_folder" value="${target.trim()}">`;
+            fileInputs.forEach((input) => {
+                const field = document.createElement('input');
+                field.type = 'hidden';
+                field.name = 'selected_files';
+                field.value = input.value;
+                form.appendChild(field);
+                const folder = document.createElement('input');
+                folder.type = 'hidden';
+                folder.name = 'selected_folders';
+                folder.value = input.dataset.folder || '';
+                form.appendChild(folder);
+            });
+            form.submit();
+        }
+
+
+
+        document.addEventListener('click', () => {
+            document.querySelectorAll('.tile-actions').forEach((item) => item.hidden = true);
+        });
+
+        function toggleSidebar() {
+            const sidebar = document.querySelector('aside');
+            const backdrop = document.getElementById('sidebar-backdrop');
+            if (sidebar && backdrop) {
+                sidebar.classList.toggle('open');
+                if (sidebar.classList.contains('open')) {
+                    backdrop.classList.add('show');
+                } else {
+                    backdrop.classList.remove('show');
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        nav {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 24px;
+            gap: 24px;
+            border-bottom: 1px solid #e5e5e5;
+        }
+
+        #logo-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        #logout-container {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+        }
+
+        #search-container {
+            flex: 1;
+            max-width: 600px;
+        }
+
+        #search-container>input {
+            border: none;
+            background-color: #f3f3f3;
+            border-radius: 25px;
+            padding: 12px 16px;
+            width: 100%;
+            font-size: 14px;
+        }
+
+        #logout-container button {
+            border: none;
+            border-radius: 25px;
+            padding: 10px 18px;
+            background-color: #ff784b;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        #logout-container form {
+            margin: 0;
+        }
+
+        #logout-container>p {
+            font-size: 14px;
+            font-weight: 500;
+            margin: 0;
+        }
+
+        #logo-container>p {
+            font-size: 20px;
+            color: #ff784b;
+            font-weight: 700;
+            margin: 0;
+        }
+
+        #logo-container>svg {
+            color: #ff784b;
+        }
+
+        #app-container {
+            display: flex;
+            height: calc(100vh - 73px);
+        }
+
+        aside {
+            width: 240px;
+            background-color: white;
+            border-right: 1px solid #e5e5e5;
+            padding: 24px 20px;
+        }
+
+        main {
+            flex: 1;
+            padding: 28px;
+            background-color: #fafafa;
+            overflow-y: auto;
+        }
+
+        #sidebar-menu {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        #sidebar-menu li {
+            padding: 12px 15px;
+            border-radius: 10px;
+            margin-bottom: 6px;
+            cursor: pointer;
+            color: #666;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        #sidebar-menu li:hover {
+            background-color: #f5f5f5;
+        }
+
+        #sidebar-menu li.active {
+            background-color: #fff2ed;
+            color: #ff784b;
+        }
+
+        #quick-action-buttons {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        #upload-button {
+            border: none;
+            border-radius: 14px;
+            padding: 12px;
+            background-color: #ff784b;
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        #new-folder-button {
+            border: 1px solid #e5e5e5;
+            border-radius: 14px;
+            padding: 12px;
+            background-color: white;
+            color: black;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        aside>p {
+            margin-top: 36px;
+            margin-bottom: 14px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        #main-top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 28px;
+            gap: 16px;
+        }
+
+        #main-top-bar>h2 {
+            margin: 0;
+            font-size: 28px;
+            font-weight: 700;
+        }
+
+        #directory-title {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        #back-button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 9px 14px;
+            background-color: white;
+            color: black;
+            text-decoration: none;
+            font-size: 14px;
+        }
+
+        #main-top-buttons {
+            display: flex;
+            gap: 10px;
+            flex-direction: row;
+        }
+
+        #main-top-buttons>button {
+            border-radius: 20px;
+            padding: 10px 18px;
+            border: 1px solid #d9d9d9;
+            font-size: 14px;
+            font-weight: 500;
+            background-color: white;
+            color: black;
+        }
+
+        #main-top-buttons>button.active-filter,
+        #all-button {
+            background-color: black;
+            color: white;
+        }
+
+
+        .cloud-section {
+            margin-bottom: 28px;
+        }
+
+        .section-heading {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 14px;
+        }
+
+        .section-title {
+            display: flex;
+            align-items: baseline;
+            gap: 14px;
+        }
+
+        .section-title h3 {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 500;
+        }
+
+        .section-title span,
+        .section-heading button {
+            color: #8a8a8a;
+            font-size: 12px;
+        }
+
+        .section-heading button {
+            border: none;
+            background: transparent;
+            cursor: pointer;
+        }
+
+        .tile-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 16px;
+        }
+
+        .cloud-tile {
+            position: relative;
+            /* needed so the absolute-position checkbox anchors here */
+            background-color: white;
+            border-radius: 12px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+            padding: 12px;
+            min-width: 0;
+        }
+
+        .tile-preview {
+            position: relative;
+            height: 120px;
+            border-radius: 8px;
+            background-color: #d9d9d9;
+            overflow: hidden;
+            display: grid;
+            place-items: center;
+            color: #666;
+            font-size: 13px;
+        }
+
+        .tile-preview img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        /* Strip Preview Animation */
+        .strip-preview {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover !important;
+            object-position: 0% center;
+            animation: play-strip 3s steps(8) infinite;
+            animation-play-state: paused;
+        }
+
+        .cloud-tile:hover .strip-preview,
+        .cloud-tile:focus-within .strip-preview,
+        .cloud-tile:active .strip-preview,
+        .cloud-tile:has(.file-select:checked) .strip-preview {
+            animation-play-state: running;
+        }
+
+        @keyframes play-strip {
+            0% {
+                object-position: 0% center;
+            }
+
+            100% {
+                object-position: 100% center;
+            }
+        }
+
+        .tile-status {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            border-radius: 18px;
+            padding: 6px 12px;
+            background-color: white;
+            color: black;
+            font-size: 12px;
+        }
+
+        .cloud-tile h4 {
+            margin: 14px 0 6px;
+            font-size: 16px;
+            font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .cloud-tile p {
+            margin: 0;
+            color: #8a8a8a;
+            font-size: 13px;
+        }
+
+        .tile-footer {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-top: 18px;
+        }
+
+        .tile-owner {
+            color: #8a8a8a;
+            font-size: 12px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .tile-menu {
+            width: 28px;
+            height: 36px;
+            border: 1px solid #e5e5e5;
+            border-radius: 16px;
+            background-color: white;
+            font-size: 20px;
+            line-height: 1;
+        }
+
+        .tile-actions {
+            position: absolute;
+            right: 0;
+            bottom: 42px;
+            z-index: 5;
+            width: 150px;
+            padding: 8px;
+            border: 1px solid #e5e5e5;
+            border-radius: 10px;
+            background-color: white;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+        }
+
+        .tile-actions form {
+            margin: 0;
+        }
+
+        .tile-actions button {
+            width: 100%;
+            border: none;
+            background-color: white;
+            padding: 9px 8px;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .tile-actions button:hover {
+            background-color: #f5f5f5;
+        }
+
+        /* Checkbox sits top-left of the preview area */
+        .file-select {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            z-index: 3;
+            width: 18px;
+            height: 18px;
+            accent-color: #ff784b;
+            cursor: pointer;
+        }
+
+        /* The selection action bar that appears when files are checked */
+        #selection-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 16px;
+            margin-bottom: 16px;
+            background: #fff2ed;
+            border: 1px solid #ffcfbd;
+            border-radius: 12px;
+            flex-wrap: wrap;
+        }
+
+        #selection-bar[hidden] {
+            display: none;
+        }
+
+        #selection-count {
+            font-size: 13px;
+            font-weight: 600;
+            color: #ff784b;
+            flex: 1;
+        }
+
+        #selection-bar button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 7px 14px;
+            background: white;
+            color: #333;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        #selection-bar button:hover {
+            background: #f5f5f5;
+        }
+
+        /* Cloud controls */
+        #cloud-controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 18px;
+            flex-wrap: wrap;
+        }
+
+        #cloud-controls button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 9px 14px;
+            background-color: white;
+            color: black;
+            cursor: pointer;
+        }
+
+        #shareUploadModal {
+            position: fixed;
+            inset: 0;
+            z-index: 30;
+            display: grid;
+            place-items: center;
+            background: rgba(0, 0, 0, 0.22);
+        }
+
+        #shareUploadModal[hidden] {
+            display: none;
+        }
+
+        #shareUploadBox {
+            width: min(420px, calc(100% - 32px));
+            border: 1px solid #ffcfbd;
+            border-radius: 12px;
+            background: #fff8f5;
+            padding: 22px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.16);
+        }
+
+        #shareUploadBox h3 {
+            margin: 0 0 10px;
+        }
+
+        #shareUploadButtons {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            margin-top: 18px;
+        }
+
+        #shareUploadButtons button {
+            border: 1px solid #d9d9d9;
+            border-radius: 20px;
+            padding: 9px 16px;
+            background: white;
+        }
+
+        #shareUploadButtons button:last-child {
+            border-color: #ff784b;
+            background: #ff784b;
+            color: white;
+        }
+
+        .folder-tile {
+            cursor: pointer;
+        }
+
+        .folder-tile .tile-preview {
+            background-color: #fff2ed;
+            color: #ff784b;
+            font-size: 34px;
+            font-weight: 700;
+        }
+
+        @media (max-width: 768px) {
+            #mobile-menu-btn {
+                display: block !important;
+            }
+
+            #sidebar-backdrop {
+                display: none;
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                background: rgba(0, 0, 0, 0.5);
+                z-index: 40;
+            }
+
+            #sidebar-backdrop.show {
+                display: block;
+            }
+
+            aside {
+                position: fixed;
+                top: 0;
+                left: -280px;
+                width: 260px;
+                height: 100vh;
+                z-index: 50;
+                transition: left 0.3s ease;
+                box-sizing: border-box;
+                border-right: none;
+                padding-top: 24px;
+            }
+
+            aside.open {
+                left: 0;
+            }
+
+            body {
+                display: flex;
+                flex-direction: column;
+                height: 100vh;
+            }
+
+            #app-container {
+                display: block;
+                height: auto;
+                flex: 1;
+                overflow: hidden;
+                position: relative;
+            }
+
+            main {
+                height: 100%;
+                padding: 16px;
+                box-sizing: border-box;
+                overflow-y: auto;
+            }
+
+            nav {
+                flex-wrap: wrap;
+                padding: 12px 16px;
+                gap: 12px;
+                flex-shrink: 0;
+            }
+
+            #search-container {
+                order: 3;
+                width: 100%;
+                max-width: 100%;
+                flex-basis: 100%;
+            }
+
+            #logout-container {
+                gap: 8px;
+            }
+
+            #logout-container p {
+                display: none;
+            }
+
+            .tile-row {
+                grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+                gap: 12px;
+            }
+
+            .cloud-tile {
+                padding: 10px;
+            }
+
+            .tile-preview {
+                height: 90px;
+            }
+
+            #main-top-bar {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 12px;
+            }
+
+            #main-top-buttons {
+                width: 100%;
+                overflow-x: auto;
+                padding-bottom: 4px;
+                display: flex;
+            }
+
+            #main-top-buttons button {
+                white-space: nowrap;
+            }
+
+            #shareBox,
+            #shareUploadBox {
+                width: 90%;
+                padding: 20px;
+                max-height: 90vh;
+                overflow-y: auto;
+            }
+
+            #upload-progress-container {
+                width: calc(100% - 32px);
+                bottom: 16px;
+            }
+
+            #mobile-fab-container {
+                display: none;
+                position: fixed;
+                bottom: 24px;
+                right: 24px;
+                flex-direction: column;
+                gap: 16px;
+                z-index: 1000;
+                /* Increased z-index to be safe */
+            }
+
+            /* Mobile FABs */
+            @media (max-width: 768px) {
+                #mobile-fab-container {
+                    display: flex !important;
+                }
+            }
+
+            .fab {
+                width: 56px;
+                height: 56px;
+                border-radius: 28px;
+                border: none;
+                background-color: #ff784b;
+                color: white;
+                font-size: 24px;
+                box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                transition: transform 0.2s, background-color 0.2s;
+                text-decoration: none;
+            }
+
+            .fab:active {
+                transform: scale(0.92);
+            }
+
+            #fab-new-folder {
+                background-color: white;
+                color: black;
+                border: 1px solid #e5e5e5;
+                font-size: 20px;
+            }
+    </style>
+</head>
+
+<body>
+    <nav>
+        <div id="logo-container">
+            <button id="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Menu"
+                style="display: none; background: none; border: none; font-size: 24px; cursor: pointer; padding: 0; margin-right: 8px;">☰</button>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
+            </svg>
+            <p>CloudVault</p>
+        </div>
+        <div id="search-container">
+            <input type="text" id="searchBox" placeholder="Search files, photos, or types..." onkeyup="applySearch()">
+        </div>
+        <div id="logout-container">
+            <p>Hi, {{ username }}</p>
+            <form action="{{ url_for('logout') }}" method="get">
+                <button type="submit">Logout</button>
+            </form>
+        </div>
+    </nav>
+    <div id="app-container">
+        <div id="sidebar-backdrop" onclick="toggleSidebar()"></div>
+        <aside>
+            <ul id="sidebar-menu">
+                <li class="active" data-category="all" onclick="setCategory('all')">My Files</li>
+            </ul>
+            <p style="color: #666;">Quick Actions</p>
+            <div id="quick-action-buttons">
+                <button type="button" id="upload-button" onclick="uploadFilesInCurrentDirectory()">Upload Files</button>
+                <button type="button" id="new-folder-button" onclick="createFolderInCurrentDirectory()">New
+                    Folder</button>
+            </div>
+            <form id="cloudUploadForm" action="{{ url_for('dashboard') }}?folder={{ current_folder }}" method="post"
+                enctype="multipart/form-data" style="display: none;">
+                <input id="cloudUploadInput" type="file" name="files" multiple required
+                    onchange="submitUploadWhenSelected(this)">
+            </form>
+            <form id="createFolderForm" action="{{ url_for('dashboard') }}?folder={{ current_folder }}" method="post"
+                style="display: none;">
+                <input id="folderNameInput" type="hidden" name="folder_name">
+                <input type="hidden" name="create_folder" value="1">
+            </form>
+        </aside>
+        <main>
+            {% set parent_folder = '/'.join(current_folder.split('/')[:-1]) if current_folder else '' %}
+            <div id="main-top-bar">
+                <div id="directory-title">
+                    {% if current_folder %}
+                    <a id="back-button" href="{{ url_for('dashboard') }}?folder={{ parent_folder }}">Back</a>
+                    {% endif %}
+                    <h2 id="current-title">{{ current_folder.split('/')[-1] if current_folder else 'My Files' }}</h2>
+                </div>
+                <div id="main-top-buttons">
+                    <button type="button" id="all-button" class="active-filter" data-category="all"
+                        onclick="setCategory('all')">All</button>
+                    <button type="button" id="docs-button" data-category="documents"
+                        onclick="setCategory('documents')">Docs</button>
+                    <button type="button" id="images-button" data-category="images"
+                        onclick="setCategory('images')">Images</button>
+                    <button type="button" id="videos-button" data-category="videos"
+                        onclick="setCategory('videos')">Videos</button>
+                    <button type="button" id="audio-button" data-category="audio"
+                        onclick="setCategory('audio')">Audio</button>
+                </div>
+            </div>
+
+            <!-- Floating selection bar: shown when ≥1 file is checked -->
+            <div id="selection-bar" hidden>
+                <span id="selection-count"></span>
+                <button type="button" onclick="downloadSelected()">⬇ Download</button>
+                <button type="button" onclick="submitSelected('{{ url_for('cloud_file_delete') }}')">🗑 Delete</button>
+                <button type="button" onclick="moveSelected()">↪ Move</button>
+                <button type="button" onclick="clearSelection()" style="margin-left:auto;">✕ Clear</button>
+            </div>
+
+            <!-- Regular cloud file controls -->
+            <div id="cloud-controls">
+            </div>
+
+            <!-- Regular cloud file controls -->
+            <div id="cloud-controls">
+            </div>
+
+            <form id="bulkActionForm" method="post" style="display:none;"></form>
+
+            {% macro file_tile(file, kind) %}
+            {% set extension = (file.original_name.rsplit('.', 1)[-1] if '.' in file.original_name else 'file') %}
+            <div class="cloud-tile" data-name="{{ file.original_name }}" data-extension="{{ extension }}">
+                <!-- Checkbox: top-left. Clicking it does NOT open the viewer. -->
+                <input class="file-select" type="checkbox" value="{{ file.filename }}"
+                    data-folder="{{ current_folder }}" onclick="event.stopPropagation(); updateSelectionBar()">
+
+                <!-- Preview area opens viewer on click -->
+                <div class="tile-preview"
+                    onclick="window.location.href='{{ url_for('client_viewer', filename=file.filename) }}?folder={{ current_folder }}'"
+                    style="cursor:pointer;">
+                    {% if kind == 'image' %}
+                    {# On error: hide the broken img and show the fallback emoji span #}
+                    <img src="{{ url_for('serve_cached_preview', filename=file.filename) }}{{ ('?ext=' ~ file.preview_ext) if file.preview_ext else '' }}"
+                        alt="{{ file.original_name }}"
+                        onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+                    <span
+                        style="display:none;font-size:36px;align-items:center;justify-content:center;">&#128247;</span>
+                    {% elif kind == 'video' %}
+                    <img src="{{ url_for('serve_cached_preview', filename=file.filename) }}{{ ('?ext=' ~ file.preview_ext) if file.preview_ext else '' }}"
+                        alt="{{ file.original_name }}"
+                        onload="if(this.naturalWidth/this.naturalHeight > 4) this.classList.add('strip-preview');"
+                        onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+                    <span
+                        style="display:none;font-size:36px;align-items:center;justify-content:center;">&#127909;</span>
+                    <span style="position:absolute;font-size:26px;pointer-events:none;">&#9654;</span>
+                    {% elif kind == 'audio' %}
+                    <span style="font-size:36px;">&#127925;</span>
+                    {% else %}
+                    <span style="font-size:18px;font-weight:700;">{{ extension|upper }}</span>
+                    {% endif %}
+                </div>
+
+                <h4 title="{{ file.original_name }}"
+                    onclick="window.location.href='{{ url_for('client_viewer', filename=file.filename) }}?folder={{ current_folder }}'"
+                    style="cursor:pointer;">{{ file.original_name }}</h4>
+                <p>{{ extension|upper }} · {{ file.size_formatted }}</p>
+
+                <div class="tile-footer">
+                    <span class="tile-owner">{{ file.folder or 'Root' }}</span>
+                    <div class="tile-actions" hidden onclick="event.stopPropagation()">
+                        <!-- Open in viewer -->
+                        <a href="{{ url_for('client_viewer', filename=file.filename) }}?folder={{ current_folder }}"
+                            style="display:block;padding:9px 8px;font-size:14px;color:inherit;text-decoration:none;">Open</a>
+                        <!-- Download -->
+                        <button type="button"
+                            onclick="downloadFile('{{ file.filename }}', '{{ current_folder }}')">Download</button>
+                        <!-- Rename -->
+                        <form action="{{ url_for('cloud_file_rename') }}" method="post"
+                            data-current-name="{{ file.original_name }}"
+                            onsubmit="return renameCloudFile(this.querySelector('button'))">
+                            <input type="hidden" name="filename" value="{{ file.filename }}">
+                            <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                            <input type="hidden" name="new_name" value="">
+                            <button type="submit">Rename</button>
+                        </form>
+                        <!-- Share — opens the rich share modal -->
+                        <!-- Delete file -->
+                        <form action="{{ url_for('cloud_file_delete') }}" method="post"
+                            onsubmit="return confirm('Permanently delete this file?')">
+                            <input type="hidden" name="filename" value="{{ file.filename }}">
+                            <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                            <button type="submit" style="color:#e53e3e;">Delete</button>
+                        </form>
+                    </div>
+                    <button type="button" class="tile-menu" onclick="toggleTileMenu(this, event)">···</button>
+                </div>
+            </div>
+            {% endmacro %}
+
+            {% if cloud_library.folders %}
+            <section class="cloud-section" data-category="folders">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Folders</h3>
+                        <span>{{ cloud_library.folders|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('folders')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for folder in cloud_library.folders %}
+                    <div class="cloud-tile folder-tile" data-name="{{ folder.name }}" data-extension="folder">
+                        <input class="file-select" type="checkbox" value="{{ folder.path }}" data-is-folder="1"
+                            onclick="event.stopPropagation(); updateSelectionBar()">
+                        <div class="tile-preview"
+                            onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">Folder
+                        </div>
+                        <h4 title="{{ folder.name }}"
+                            onclick="window.location.href='{{ url_for('dashboard') }}?folder={{ folder.path }}'">{{
+                            folder.name }}</h4>
+                        <p>Local folder</p>
+                        <div class="tile-footer">
+                            <span class="tile-owner">Local</span>
+                            <div class="tile-actions" hidden onclick="event.stopPropagation()">
+                                <form action="{{ url_for('cloud_file_delete') }}" method="post"
+                                    onsubmit="return confirm('Permanently delete this folder and all its contents?')">
+                                    <input type="hidden" name="selected_dirs" value="{{ folder.path }}">
+                                    <input type="hidden" name="current_folder" value="{{ current_folder }}">
+                                    <button type="submit" style="color:#e53e3e;">Delete Folder</button>
+                                </form>
+                            </div>
+                            <button type="button" class="tile-menu" onclick="toggleTileMenu(this, event)">···</button>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            {% if cloud_library.documents %}
+            <section class="cloud-section" data-category="documents">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Documents</h3>
+                        <span>{{ cloud_library.documents|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('documents')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.documents %}
+                    {{ file_tile(file, 'document') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            {% if cloud_library.images %}
+            <section class="cloud-section" data-category="images">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Images</h3>
+                        <span>{{ cloud_library.images|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('images')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.images %}
+                    {{ file_tile(file, 'image') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            {% if cloud_library.videos %}
+            <section class="cloud-section" data-category="videos">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Videos</h3>
+                        <span>{{ cloud_library.videos|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('videos')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.videos %}
+                    {{ file_tile(file, 'video') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            {% if cloud_library.audio %}
+            <section class="cloud-section" data-category="audio">
+                <div class="section-heading">
+                    <div class="section-title">
+                        <h3>Audio</h3>
+                        <span>{{ cloud_library.audio|length }} items</span>
+                    </div>
+                    <button type="button" onclick="viewAll('audio')">View all</button>
+                </div>
+                <div class="tile-row">
+                    {% for file in cloud_library.audio %}
+                    {{ file_tile(file, 'audio') }}
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            <p id="empty-search" hidden>No files found.</p>
+</main>
+    </div>
+
+    <div id="upload-progress-container">
+        <div id="upload-progress-header">
+            <span id="upload-progress-text">Uploading...</span>
+            <button id="upload-progress-dismiss" onclick="dismissUploadProgress()"
+                style="display: none;">&times;</button>
+        </div>
+        <div id="upload-progress-track">
+            <div id="upload-progress-bar"></div>
+        </div>
+    </div>
+    <script>
+        document.addEventListener("DOMContentLoaded", () => {
+            const checkStrip = (img) => {
+                if (img.naturalWidth / img.naturalHeight > 4) {
+                    img.classList.add('strip-preview');
+                }
+            };
+            document.querySelectorAll('.tile-preview img').forEach(img => {
+                if (img.complete && img.naturalWidth > 0) {
+                    checkStrip(img);
+                } else {
+                    img.addEventListener('load', () => checkStrip(img));
+                }
+            });
+        });
+    </script>
+
+    <!-- Floating Action Buttons for Mobile -->
+    <div id="mobile-fab-container">
+        <button class="fab" id="fab-new-folder" onclick="createFolderInCurrentDirectory()" title="New Folder">
+            📁
+        </button>
+        <button class="fab" id="fab-upload" onclick="uploadFilesInCurrentDirectory()" title="Upload Files">
+            +
+        </button>
+    </div>
+</body>
+
+</html>

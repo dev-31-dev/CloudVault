@@ -3,6 +3,8 @@
 !.env.example
 
 local_data/
+local_data_test/
+local_data_test_online/
 Local_Server/
 uploads/
 cache/
